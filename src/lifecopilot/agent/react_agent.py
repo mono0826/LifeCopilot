@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import yaml
 from langchain_classic.agents import AgentExecutor, create_react_agent
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.prompts import PromptTemplate
 
+from lifecopilot.agent.routing import get_strategy_hint
 from lifecopilot.agent.state import ConversationState
+from lifecopilot.agent.streaming import stream_direct, stream_react
 from lifecopilot.agent.tools_registry import build_tools
 from lifecopilot.agent.tools.guard import (
     AGENT_RETRY_USER_MESSAGE,
@@ -44,6 +48,8 @@ Final Answer: 对原始问题的最终回答
 
 开始!
 
+{strategy_hint}
+
 对话历史:
 {chat_history}
 
@@ -62,7 +68,7 @@ class LifeCopilotAgent:
         system = self._load_system_prompt()
         self.prompt = PromptTemplate(
             template=REACT_TEMPLATE,
-            input_variables=["input", "agent_scratchpad", "chat_history"],
+            input_variables=["input", "agent_scratchpad", "chat_history", "strategy_hint"],
             partial_variables={
                 "tools": "\n".join(f"{t.name}: {t.description}" for t in self.tools),
                 "tool_names": ", ".join(self._tool_names),
@@ -102,18 +108,67 @@ class LifeCopilotAgent:
 
     def run(self, message: str, state: ConversationState) -> str:
         history = state.history_text()
+        strategy_hint = get_strategy_hint(message)
         if self._uses_mock():
-            output = self._run_direct(message, history)
+            output = self._run_direct(message, history, strategy_hint)
         else:
-            output = self._run_react(message, history)
+            output = self._run_react(message, history, strategy_hint)
         state.add_user_message(message)
         state.add_ai_message(output)
         return output
 
-    def _run_react(self, message: str, history: str) -> str:
+    async def astream_run(
+        self, message: str, state: ConversationState
+    ) -> AsyncIterator[dict[str, Any]]:
+        """流式事件：status / token / done。"""
+        history = state.history_text()
+        strategy_hint = get_strategy_hint(message)
+        tokens: list[str] = []
+
+        yield {"type": "session", "session_id": state.session_id}
+
+        if self._uses_mock():
+            stream = stream_direct(self, message, history, strategy_hint)
+        else:
+            inputs = {
+                "input": message,
+                "chat_history": history or "（无历史）",
+                "strategy_hint": strategy_hint,
+            }
+            stream = stream_react(self.executor, inputs, self._max_iterations)
+
+        try:
+            async for event in stream:
+                if event.get("type") == "token":
+                    tokens.append(str(event.get("content", "")))
+                yield event
+            output = "".join(tokens)
+        except Exception as e:
+            logger.exception("astream_run failed: %s", e)
+            output = format_llm_error(e) if is_recoverable_with_mock(e) else AGENT_RETRY_USER_MESSAGE
+            yield {"type": "token", "content": output}
+
+        state.add_user_message(message)
+        state.add_ai_message(output)
+        yield {
+            "type": "done",
+            "session_id": state.session_id,
+            "reply": output,
+            "metadata": {
+                "message_count": len(state.messages),
+                "mode": "react_agent",
+                "stream": True,
+            },
+        }
+
+    def _run_react(self, message: str, history: str, strategy_hint: str) -> str:
         try:
             result = self.executor.invoke(
-                {"input": message, "chat_history": history or "（无历史）"}
+                {
+                    "input": message,
+                    "chat_history": history or "（无历史）",
+                    "strategy_hint": strategy_hint,
+                }
             )
             output = result.get("output", str(result))
             if is_agent_give_up_output(output):
@@ -126,11 +181,11 @@ class LifeCopilotAgent:
                 return format_llm_error(e)
             return AGENT_RETRY_USER_MESSAGE
 
-    def _run_direct(self, message: str, history: str) -> str:
+    def _run_direct(self, message: str, history: str, strategy_hint: str) -> str:
         system = self._load_system_prompt()
         if self._uses_mock():
-            system += "\n当前为 mock 模式，工具不可用，请简短回复。"
-        parts = [system]
+            system += "\n当前为 mock 模式，工具不可用，请基于内置知识简短回复（无法联网搜索）。"
+        parts = [system, strategy_hint]
         if history:
             parts.append(f"对话历史:\n{history}")
         parts.append(f"用户: {message}")

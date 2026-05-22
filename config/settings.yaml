@@ -1,5 +1,9 @@
 agent:
   max_iterations: 15
   max_execution_time: 120
-  early_stopping_method: generate
+  early_stopping_method: force
   verbose: false
+
+web_search:
+  enabled: true
+  max_results: 5

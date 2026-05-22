@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
 from lifecopilot.core.config import Settings, get_settings
 
@@ -40,6 +41,23 @@ class MockChatModel(BaseChatModel):
     @property
     def _identifying_params(self) -> dict[str, Any]:
         return {"model": "mock"}
+
+    async def _astream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ):
+        result = self._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+        text = result.generations[0].message.content or ""
+        step = 10
+        for i in range(0, len(text), step):
+            yield ChatGenerationChunk(
+                message=AIMessageChunk(content=text[i : i + step]),
+                generation_info=result.generations[0].generation_info,
+            )
+            await asyncio.sleep(0.02)
 
 
 class MockEmbeddings(Embeddings):
@@ -109,6 +127,7 @@ def _create_openai(settings: Settings) -> BaseChatModel:
         "model": settings.openai_model,
         "api_key": settings.openai_api_key,
         "temperature": 0.3,
+        "streaming": True,
     }
     if settings.openai_base_url:
         kwargs["base_url"] = settings.openai_base_url
@@ -125,4 +144,5 @@ def _create_qwen(settings: Settings) -> BaseChatModel:
         api_key=settings.qwen_api_key,
         base_url=settings.qwen_base_url,
         temperature=0.3,
+        streaming=True,
     )

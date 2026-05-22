@@ -4,10 +4,11 @@ from lifecopilot.agent.tools_registry import build_tools
 from lifecopilot.core.config import Settings, reload_settings
 
 
-def test_tools_registry_has_weather():
+def test_tools_registry_has_core_tools():
     tools = build_tools("test-user")
     names = {t.name for t in tools}
     assert "weather_tool" in names
+    assert "web_search" in names
     weather = next(t for t in tools if t.name == "weather_tool")
     out = weather.invoke({"city": "上海"})
     assert "上海" in out or "stub" in out

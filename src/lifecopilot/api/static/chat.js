@@ -62,6 +62,77 @@ function escapeHtml(t) {
   return d.innerHTML;
 }
 
+/** 行内 **粗体** */
+function formatInline(text) {
+  const escaped = escapeHtml(text);
+  return escaped.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+}
+
+/**
+ * 将助手回复格式化为 HTML：emoji 列表固定图标列宽、段落统一间距。
+ */
+function formatMessageHtml(text) {
+  if (!text) return "";
+  const normalized = text.replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  const lines = normalized.split("\n");
+  const listItemRe =
+    /^([\p{Extended_Pictographic}\u2600-\u27BF][\uFE0F\u200D]*)\s*\*\*(.+?)\*\*[：:]\s*(.*)$/u;
+
+  const parts = [];
+  let listItems = [];
+  let paraLines = [];
+
+  const flushPara = () => {
+    if (!paraLines.length) return;
+    parts.push({ type: "p", html: formatInline(paraLines.join(" ")) });
+    paraLines = [];
+  };
+  const flushList = () => {
+    if (!listItems.length) return;
+    parts.push({ type: "ul", items: listItems });
+    listItems = [];
+  };
+
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) {
+      flushList();
+      flushPara();
+      continue;
+    }
+    const m = line.match(listItemRe);
+    if (m) {
+      flushPara();
+      listItems.push({ icon: m[1], title: m[2], desc: m[3] });
+    } else {
+      flushList();
+      paraLines.push(line);
+    }
+  }
+  flushList();
+  flushPara();
+
+  return parts
+    .map((p) => {
+      if (p.type === "p") return `<p class="msg-para">${p.html}</p>`;
+      const items = p.items
+        .map(
+          (it) =>
+            `<li class="msg-list-item">` +
+            `<span class="msg-list-icon" aria-hidden="true">${escapeHtml(it.icon)}</span>` +
+            `<span class="msg-list-body"><strong>${escapeHtml(it.title)}</strong>：${formatInline(it.desc)}</span>` +
+            `</li>`
+        )
+        .join("");
+      return `<ul class="msg-list">${items}</ul>`;
+    })
+    .join("");
+}
+
+function setBubbleContent(bubbleEl, text) {
+  bubbleEl.innerHTML = formatMessageHtml(text);
+}
+
 function renderMessages(messages) {
   els.messages.innerHTML = "";
   if (!messages?.length) {
@@ -72,9 +143,8 @@ function renderMessages(messages) {
     const role = m.role === "user" ? "user" : "assistant";
     const div = document.createElement("div");
     div.className = `msg ${role}`;
-    div.innerHTML = `
-      <div class="avatar">${role === "user" ? "我" : "AI"}</div>
-      <div class="bubble">${escapeHtml(m.content)}</div>`;
+    div.innerHTML = `<div class="avatar">${role === "user" ? "我" : "AI"}</div><div class="bubble"></div>`;
+    setBubbleContent(div.querySelector(".bubble"), m.content);
     els.messages.appendChild(div);
   }
   els.messages.scrollTop = els.messages.scrollHeight;
@@ -84,11 +154,97 @@ function appendMessage(role, content, extra = "") {
   els.messages.querySelector(".welcome")?.remove();
   const div = document.createElement("div");
   div.className = `msg ${role} ${extra}`.trim();
-  div.innerHTML = `
-    <div class="avatar">${role === "user" ? "我" : "AI"}</div>
-    <div class="bubble">${escapeHtml(content)}</div>`;
+  div.innerHTML = `<div class="avatar">${role === "user" ? "我" : "AI"}</div><div class="bubble"></div>`;
+  setBubbleContent(div.querySelector(".bubble"), content);
   els.messages.appendChild(div);
   els.messages.scrollTop = els.messages.scrollHeight;
+  return div;
+}
+
+function beginAssistantStream() {
+  els.messages.querySelector(".welcome")?.remove();
+  const div = document.createElement("div");
+  div.className = "msg assistant streaming";
+  div.innerHTML = `
+    <div class="avatar">AI</div>
+    <div class="bubble stream-bubble">
+      <div class="stream-thinking">
+        <span class="stream-status">思考中</span>
+        <span class="stream-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      </div>
+      <div class="stream-reply" hidden>
+        <span class="stream-text"></span><span class="stream-cursor" hidden aria-hidden="true"></span>
+      </div>
+    </div>`;
+  els.messages.appendChild(div);
+  els.messages.scrollTop = els.messages.scrollHeight;
+  return {
+    root: div,
+    thinkingEl: div.querySelector(".stream-thinking"),
+    replyEl: div.querySelector(".stream-reply"),
+    statusEl: div.querySelector(".stream-status"),
+    textEl: div.querySelector(".stream-text"),
+    cursorEl: div.querySelector(".stream-cursor"),
+  };
+}
+
+function showStreamReply(ui) {
+  if (ui.thinkingEl) ui.thinkingEl.hidden = true;
+  if (ui.replyEl) ui.replyEl.hidden = false;
+  if (ui.cursorEl) {
+    ui.cursorEl.hidden = false;
+    ui.cursorEl.textContent = "▍";
+  }
+}
+
+function updateAssistantStream(ui, { status, token }) {
+  if (status && ui.statusEl && ui.thinkingEl && !ui.thinkingEl.hidden) {
+    const label = status.replace(/…+$/, "").trim();
+    ui.statusEl.textContent = label;
+  }
+  if (token && ui.textEl) {
+    showStreamReply(ui);
+    ui.textEl.textContent += token;
+  }
+  els.messages.scrollTop = els.messages.scrollHeight;
+}
+
+function finishAssistantStream(ui, fullText, isError = false) {
+  if (ui.cursorEl) ui.cursorEl.remove();
+  if (ui.thinkingEl) ui.thinkingEl.remove();
+  if (ui.replyEl) ui.replyEl.remove();
+  const bubble = ui.root?.querySelector(".bubble");
+  if (bubble) {
+    if (isError) {
+      bubble.textContent = fullText;
+    } else {
+      setBubbleContent(bubble, fullText);
+    }
+  }
+  if (isError) ui.root.classList.add("error");
+  ui.root.classList.remove("streaming");
+}
+
+async function consumeSseStream(response, onEvent) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const blocks = buffer.split("\n\n");
+    buffer = blocks.pop() || "";
+    for (const block of blocks) {
+      const line = block.split("\n").find((l) => l.startsWith("data:"));
+      if (!line) continue;
+      const json = line.slice(5).trim();
+      if (!json) continue;
+      try {
+        onEvent(JSON.parse(json));
+      } catch (_) {}
+    }
+  }
 }
 
 function setLoading(on) {
@@ -212,32 +368,46 @@ async function sendMessage() {
   els.input.style.height = "auto";
   state.sending = true;
   els.sendBtn.disabled = true;
-  setLoading(true);
 
   const body = { message: text, user_id: state.userId };
   if (state.sessionId) body.session_id = state.sessionId;
 
+  const streamUi = beginAssistantStream();
+  let fullReply = "";
+
   try {
-    const res = await fetch(`${state.apiPrefix}/chat`, {
+    const res = await fetch(`${state.apiPrefix}/chat/stream`, {
       method: "POST",
       headers: headers(),
       body: JSON.stringify(body),
     });
-    setLoading(false);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      appendMessage("assistant", `请求失败：${err.detail || res.statusText}`, "error");
+      finishAssistantStream(streamUi, `请求失败：${err.detail || res.statusText}`, true);
       return;
     }
-    const data = await res.json();
-    state.sessionId = data.session_id;
-    localStorage.setItem("lifecopilot_session_id", state.sessionId);
-    appendMessage("assistant", data.reply || "(空回复)");
+    await consumeSseStream(res, (ev) => {
+      if (ev.type === "session" && ev.session_id) {
+        state.sessionId = ev.session_id;
+        localStorage.setItem("lifecopilot_session_id", state.sessionId);
+      } else if (ev.type === "status" && ev.content) {
+        updateAssistantStream(streamUi, { status: ev.content });
+      } else if (ev.type === "token" && ev.content) {
+        fullReply += ev.content;
+        updateAssistantStream(streamUi, { token: ev.content });
+      } else if (ev.type === "done") {
+        if (ev.session_id) {
+          state.sessionId = ev.session_id;
+          localStorage.setItem("lifecopilot_session_id", state.sessionId);
+        }
+        if (ev.reply) fullReply = ev.reply;
+      }
+    });
+    finishAssistantStream(streamUi, fullReply || "(空回复)");
     await loadSessionList();
     highlightSession();
   } catch (e) {
-    setLoading(false);
-    appendMessage("assistant", `网络错误：${e.message}`, "error");
+    finishAssistantStream(streamUi, `网络错误：${e.message}`, true);
   } finally {
     state.sending = false;
     els.sendBtn.disabled = false;

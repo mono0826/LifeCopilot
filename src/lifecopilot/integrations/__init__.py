@@ -1,1 +1,1 @@
-"""Third-party SDK wrappers (step 8+)."""
+"""Third-party integration adapters."""

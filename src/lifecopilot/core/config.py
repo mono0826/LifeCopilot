@@ -76,6 +76,13 @@ class Settings(BaseSettings):
     maps_api_key: str = Field(default="", validation_alias="MAPS_API_KEY")
     nutrition_api_key: str = Field(default="", validation_alias="NUTRITION_API_KEY")
 
+    # --- Web search ---
+    web_search_enabled: bool = True
+
+    @property
+    def web_search_max_results(self) -> int:
+        return int(self.yaml_config.get("web_search", {}).get("max_results", 5))
+
     @property
     def project_root(self) -> Path:
         return PROJECT_ROOT
@@ -119,4 +126,10 @@ def get_settings() -> Settings:
 def reload_settings() -> Settings:
     """清除缓存并重新加载（主要用于测试）。"""
     get_settings.cache_clear()
+    try:
+        from lifecopilot.integrations.web_search import get_web_search_service
+
+        get_web_search_service.cache_clear()
+    except ImportError:
+        pass
     return get_settings()
