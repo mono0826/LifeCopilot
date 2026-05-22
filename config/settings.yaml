@@ -1,0 +1,5 @@
+agent:
+  max_iterations: 15
+  max_execution_time: 120
+  early_stopping_method: generate
+  verbose: false

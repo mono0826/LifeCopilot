@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LifeCopilot 对话</title>
+  <link rel="stylesheet" href="/static/chat.css" />
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <span>历史对话</span>
+        <button type="button" class="icon-btn small" id="new-chat-sidebar" title="新对话">+</button>
+      </div>
+      <ul class="session-list" id="session-list"></ul>
+      <p class="sidebar-empty" id="sidebar-empty">暂无历史</p>
+    </aside>
+
+    <div class="chat-main">
+      <header>
+        <button type="button" class="icon-btn mobile-only" id="toggle-sidebar" aria-label="历史">☰</button>
+        <h1><span class="logo">LC</span> LifeCopilot</h1>
+        <div class="header-actions">
+          <button type="button" class="icon-btn" id="new-chat-btn">新对话</button>
+          <button type="button" class="icon-btn" id="settings-btn">设置</button>
+        </div>
+      </header>
+
+      <main id="messages">
+        <div class="welcome">
+          <h2>LifeCopilot 生活助手</h2>
+          <p>输入消息开始对话。Enter 发送，Shift+Enter 换行。</p>
+        </div>
+      </main>
+
+      <footer>
+        <div class="input-row">
+          <textarea id="message-input" rows="1" placeholder="输入消息…" autocomplete="off"></textarea>
+          <button type="button" id="send-btn">发送</button>
+        </div>
+        <p class="hint">API 文档：<a href="/docs">/docs</a></p>
+      </footer>
+    </div>
+  </div>
+
+  <div class="overlay" id="settings-overlay">
+    <div class="panel">
+      <h3>连接设置</h3>
+      <div class="field">
+        <label for="api-key">API Key</label>
+        <input type="password" id="api-key" />
+      </div>
+      <div class="field">
+        <label for="user-id">用户 ID</label>
+        <input type="text" id="user-id" value="default" />
+      </div>
+      <div class="panel-actions">
+        <button type="button" class="secondary" id="cancel-settings">取消</button>
+        <button type="button" class="primary" id="save-settings">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/chat.js"></script>
+</body>
+</html>
