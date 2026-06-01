@@ -19,12 +19,26 @@ _DIRECT_PATTERNS = re.compile(
     re.I,
 )
 
+# 倾向查记忆：用户个人信息、历史对话
+_MEMORY_PATTERNS = re.compile(
+    r"我是谁|我叫什么|还记得我|我之前|我说过|我的名字|知道我吗|"
+    r"你还记不记得|你记得|我告诉过你",
+    re.I,
+)
+
 
 def get_strategy_hint(message: str) -> str:
-    """生成注入 ReAct 的策略提示，引导「内置知识 / 联网搜索」双路径。"""
+    """生成注入 ReAct 的策略提示，引导「内置知识 / 联网搜索 / 记忆查询」多路径。"""
     text = (message or "").strip()
     wants_web = bool(_WEB_SEARCH_PATTERNS.search(text))
     can_direct = bool(_DIRECT_PATTERNS.search(text))
+    needs_memory = bool(_MEMORY_PATTERNS.search(text))
+
+    if needs_memory:
+        return (
+            "【回答策略】用户询问关于他自己的信息，请用 memory_recall 工具查询你的记忆，"
+            "然后根据查询结果回答。"
+        )
 
     if wants_web and can_direct:
         return (

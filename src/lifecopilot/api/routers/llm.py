@@ -20,7 +20,7 @@ async def llm_status() -> LlmStatusResponse:
         model_type=info["type"],
         model_name=info["model"],
         has_openai_key=bool(settings.openai_api_key),
-        has_qwen_key=bool(settings.qwen_api_key),
+        has_deepseek_key=bool(settings.deepseek_api_key),
     )
 
 

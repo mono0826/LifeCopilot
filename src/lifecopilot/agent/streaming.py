@@ -75,15 +75,20 @@ async def stream_react(
 ) -> AsyncIterator[dict[str, Any]]:
     yield {"type": "status", "content": "思考中…"}
     final_output: str | None = None
-
+    print(f"="*20)
+    print(f"inputs = {inputs}\n")
     try:
         async for step in executor.astream(inputs):
+            print(f"step = {step}\n")
             if isinstance(step, dict) and step.get("actions"):
                 for action in step["actions"]:
                     tool = getattr(action, "tool", None)
                     if tool:
                         yield {"type": "status", "content": _tool_status(str(tool))}
 
+            from lifecopilot.agent.tools.guard import AGENT_RETRY_USER_MESSAGE
+            if not isinstance(step, dict):
+                continue
             out = _extract_output(step)
             if out:
                 final_output = out

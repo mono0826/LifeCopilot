@@ -6,4 +6,4 @@ class LlmStatusResponse(BaseModel):
     model_type: str
     model_name: str
     has_openai_key: bool
-    has_qwen_key: bool
+    has_deepseek_key: bool

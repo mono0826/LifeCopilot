@@ -5,5 +5,5 @@ def test_get_settings_loads_env():
     reload_settings()
     s = get_settings()
     assert s.port == 8000
-    assert s.llm_provider in ("mock", "openai", "qwen")
+    assert s.llm_provider in ("mock", "openai", "deepseek")
     assert s.project_root.name == "LifeCopilot"

@@ -267,6 +267,29 @@ header h1 {
   border-bottom-left-radius: 4px;
 }
 
+.follow-ups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.follow-up-chip {
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  padding: 6px 14px;
+  border-radius: 16px;
+  cursor: pointer;
+  font-size: 0.8125rem;
+  transition: all 0.15s;
+}
+.follow-up-chip:hover {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
 .msg.error .bubble {
   background: rgba(239, 68, 68, 0.12);
   border-color: var(--danger);

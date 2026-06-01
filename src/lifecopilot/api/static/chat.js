@@ -247,6 +247,24 @@ async function consumeSseStream(response, onEvent) {
   }
 }
 
+function renderFollowUps(rootEl, items) {
+  if (!rootEl || !items?.length) return;
+  const container = document.createElement("div");
+  container.className = "follow-ups";
+  container.innerHTML = items.map(q =>
+    `<button type="button" class="follow-up-chip" data-text="${escapeHtml(q)}">${escapeHtml(q)}</button>`
+  ).join("");
+  container.addEventListener("click", (e) => {
+    const btn = e.target.closest(".follow-up-chip");
+    if (btn && btn.dataset.text) {
+      els.input.value = btn.dataset.text;
+      els.input.style.height = "auto";
+      els.input.focus();
+    }
+  });
+  rootEl.appendChild(container);
+}
+
 function setLoading(on) {
   document.getElementById("loading-msg")?.remove();
   if (!on) return;
@@ -374,6 +392,7 @@ async function sendMessage() {
 
   const streamUi = beginAssistantStream();
   let fullReply = "";
+  let followUps = null;
 
   try {
     const res = await fetch(`${state.apiPrefix}/chat/stream`, {
@@ -401,9 +420,15 @@ async function sendMessage() {
           localStorage.setItem("lifecopilot_session_id", state.sessionId);
         }
         if (ev.reply) fullReply = ev.reply;
+        if (ev.structured?.follow_up) {
+          followUps = ev.structured.follow_up;
+        }
       }
     });
     finishAssistantStream(streamUi, fullReply || "(空回复)");
+    if (followUps?.length) {
+      renderFollowUps(streamUi.root, followUps);
+    }
     await loadSessionList();
     highlightSession();
   } catch (e) {

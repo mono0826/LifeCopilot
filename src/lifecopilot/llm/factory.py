@@ -1,4 +1,4 @@
-"""LLM factory: mock / OpenAI / Qwen."""
+"""LLM factory: mock / OpenAI / DeepSeek."""
 
 from __future__ import annotations
 
@@ -84,10 +84,10 @@ def create_chat_model(settings: Settings | None = None) -> BaseChatModel:
     if provider == "openai" and settings.openai_api_key:
         return _create_openai(settings)
 
-    if provider == "qwen" and settings.qwen_api_key:
-        return _create_qwen(settings)
+    if provider == "deepseek" and settings.deepseek_api_key:
+        return _create_deepseek(settings)
 
-    if settings.openai_api_key and provider not in ("mock", "qwen"):
+    if settings.openai_api_key and provider not in ("mock", "deepseek"):
         logger.info("Falling back to OpenAI with key present")
         return _create_openai(settings)
 
@@ -135,14 +135,14 @@ def _create_openai(settings: Settings) -> BaseChatModel:
     return ChatOpenAI(**kwargs)
 
 
-def _create_qwen(settings: Settings) -> BaseChatModel:
+def _create_deepseek(settings: Settings) -> BaseChatModel:
     from langchain_openai import ChatOpenAI
 
-    logger.info("Using Qwen model: %s", settings.qwen_model)
+    logger.info("Using DeepSeek model: %s", settings.deepseek_model)
     return ChatOpenAI(
-        model=settings.qwen_model,
-        api_key=settings.qwen_api_key,
-        base_url=settings.qwen_base_url,
+        model=settings.deepseek_model,
+        api_key=settings.deepseek_api_key,
+        base_url=settings.deepseek_base_url,
         temperature=0.3,
         streaming=True,
     )

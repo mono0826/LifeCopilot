@@ -90,11 +90,7 @@
 
 ---
 
-## 第 12 步：Docker 编排
-
-- `docker-compose.yml`：Neo4j、Chroma、app
-- **验证**：`docker compose up` 一键启动
-
+## 第 12 步：安全把控
 ---
 
 ## 说明

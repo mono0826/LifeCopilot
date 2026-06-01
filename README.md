@@ -30,7 +30,7 @@ pytest tests/ -q
 ## 第 3 步：LLM 状态
 
 ```powershell
-# .env 中 LIFECOPILOT_LLM_PROVIDER=mock | openai | qwen
+# .env 中 LIFECOPILOT_LLM_PROVIDER=mock | openai | deepseek
 curl http://127.0.0.1:8000/api/v1/llm/status
 # 开发环境可探测真实调用：POST /api/v1/llm/probe?message=你好
 ```

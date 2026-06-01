@@ -1,3 +1,5 @@
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -11,3 +13,7 @@ class ChatResponse(BaseModel):
     session_id: str
     reply: str
     metadata: dict = Field(default_factory=dict)
+    structured: dict[str, Any] | None = Field(
+        default=None,
+        description="结构化的 AgentOutput 数据（reply_type / follow_up 等）",
+    )

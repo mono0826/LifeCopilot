@@ -50,24 +50,24 @@ class Settings(BaseSettings):
     openai_model: str = Field(default="gpt-4o", validation_alias="OPENAI_MODEL")
     openai_base_url: str = Field(default="", validation_alias="OPENAI_BASE_URL")
 
-    # --- Qwen / DashScope ---
-    qwen_api_key: str = Field(default="", validation_alias="QWEN_API_KEY")
-    qwen_model: str = Field(default="qwen-plus", validation_alias="QWEN_MODEL")
-    qwen_base_url: str = Field(
-        default="https://dashscope.aliyuncs.com/compatible-mode/v1",
-        validation_alias="QWEN_BASE_URL",
+    # --- DeepSeek (OpenAI-compatible) ---
+    deepseek_api_key: str = Field(default="", validation_alias="DEEPSEEK_API_KEY")
+    deepseek_model: str = Field(default="deepseek-chat", validation_alias="DEEPSEEK_MODEL")
+    deepseek_base_url: str = Field(
+        default="https://api.deepseek.com/v1",
+        validation_alias="DEEPSEEK_BASE_URL",
     )
 
     # --- Neo4j ---
     neo4j_uri: str = Field(default="bolt://localhost:7687", validation_alias="NEO4J_URI")
     neo4j_user: str = Field(default="neo4j", validation_alias="NEO4J_USER")
     neo4j_password: str = Field(default="lifecopilot", validation_alias="NEO4J_PASSWORD")
-    neo4j_enabled: bool = Field(default=True, validation_alias="NEO4J_ENABLED")
+    neo4j_enabled: bool = Field(default=False, validation_alias="NEO4J_ENABLED")
 
     # --- Chroma ---
     chroma_host: str = Field(default="localhost", validation_alias="CHROMA_HOST")
     chroma_port: int = Field(default=8001, validation_alias="CHROMA_PORT")
-    chroma_enabled: bool = Field(default=True, validation_alias="CHROMA_ENABLED")
+    chroma_enabled: bool = Field(default=False, validation_alias="CHROMA_ENABLED")
     chroma_persist_dir: str = Field(default="./data/chroma", validation_alias="CHROMA_PERSIST_DIR")
 
     # --- External tool APIs ---
@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     news_api_key: str = Field(default="", validation_alias="NEWS_API_KEY")
     maps_api_key: str = Field(default="", validation_alias="MAPS_API_KEY")
     nutrition_api_key: str = Field(default="", validation_alias="NUTRITION_API_KEY")
+
+    # --- Session window ---
+    session_window_size: int = Field(default=200000, validation_alias="SESSION_WINDOW_SIZE")
+    session_compress_ratio: float = Field(default=0.5, validation_alias="SESSION_COMPRESS_RATIO")
 
     # --- Web search ---
     web_search_enabled: bool = True

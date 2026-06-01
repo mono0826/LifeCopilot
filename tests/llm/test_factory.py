@@ -1,11 +1,14 @@
+import os
+
 from lifecopilot.core.config import Settings, reload_settings
 from lifecopilot.llm.errors import format_llm_error, is_recoverable_with_mock
 from lifecopilot.llm.factory import MockChatModel, create_chat_model, describe_chat_model
 
 
-def test_mock_when_no_key():
+def test_mock_when_no_key(monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     reload_settings()
-    s = Settings(llm_provider="qwen", qwen_api_key="")
+    s = Settings(llm_provider="deepseek", deepseek_api_key="")
     model = create_chat_model(s)
     assert isinstance(model, MockChatModel)
     assert describe_chat_model(model)["type"] == "mock"
