@@ -143,9 +143,26 @@ class MemoryService:
             except Exception as e:
                 logger.error("Graph save failed: %s", e)
 
-        # JSON 文件 + 内存兜底
-        key = f"{self.user_id}:{len(self._local)}"
-        self._local[key] = {"text": text, "tags": tags, "source": source}
+        # JSON 文件 + 内存：如果是 update 则覆盖同分类的老记录
+        is_update = source in ("llm_update", "update")
+        category = tags[0] if tags else ""
+
+        if is_update and category:
+            # 查找同分类已有记录并覆盖
+            updated = False
+            for k, v in list(self._local.items()):
+                if category in (v.get("tags") or []):
+                    self._local[k] = {"text": text, "tags": tags, "source": source}
+                    updated = True
+                    logger.info("Updated memory [%s]: %s", category, text[:60])
+                    break
+            if not updated:
+                key = f"{self.user_id}:{len(self._local)}"
+                self._local[key] = {"text": text, "tags": tags, "source": source}
+        else:
+            key = f"{self.user_id}:{len(self._local)}"
+            self._local[key] = {"text": text, "tags": tags, "source": source}
+
         self._save_to_file()
         result["stores"].append("local")
         result["local_count"] = len(self._local)
@@ -191,7 +208,13 @@ class MemoryService:
 
         return result
 
+    def _all_local(self) -> dict[str, Any]:
+        """返回所有本地记忆。"""
+        return {k: {"id": k, "text": v["text"], "tags": v["tags"]} for k, v in self._local.items()}
+
     def _search_local(self, query: str, top_k: int) -> list[dict[str, Any]]:
+        if not query or not query.strip():
+            return list(self._all_local().values())[:top_k]
         hits = []
         keywords = [w.strip() for w in re.split(r"[\s,，、]+", query.lower()) if len(w.strip()) > 1]
         for k, v in self._local.items():

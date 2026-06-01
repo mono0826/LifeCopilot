@@ -141,7 +141,9 @@ class LifeCopilotAgent:
     # ==================== 两步骤 ====================
 
     def _llm_call(self, system: str, history: str, message: str, strategy_hint: str = "") -> str:
-        text = SYSTEM_TEMPLATE.format(system=system, strategy_hint=strategy_hint, chat_history=history or "（无历史）", input=message)
+        memory_ctx = self._load_memory_context()
+        input_text = f"{message}\n{memory_ctx}" if memory_ctx else message
+        text = SYSTEM_TEMPLATE.format(system=system, strategy_hint=strategy_hint, chat_history=history or "（无历史）", input=input_text)
         resp = self.llm.invoke([HumanMessage(content=text)])
         return resp.content if hasattr(resp, "content") else str(resp)
 
@@ -278,7 +280,9 @@ class LifeCopilotAgent:
     # ==================== 辅助 ====================
 
     async def _async_llm_call(self, system: str, history: str, message: str, strategy_hint: str = "") -> str:
-        text = SYSTEM_TEMPLATE.format(system=system, strategy_hint=strategy_hint, chat_history=history or "（无历史）", input=message)
+        memory_ctx = self._load_memory_context()
+        input_text = f"{message}\n{memory_ctx}" if memory_ctx else message
+        text = SYSTEM_TEMPLATE.format(system=system, strategy_hint=strategy_hint, chat_history=history or "（无历史）", input=input_text)
         resp = await self.llm.ainvoke([HumanMessage(content=text)])
         return resp.content if hasattr(resp, "content") else str(resp)
 
@@ -300,8 +304,27 @@ class LifeCopilotAgent:
 
     # ==================== 终端打印 & 自动保存 ====================
 
+    def _load_memory_context(self) -> str:
+        """加载用户记忆作为 LLM 上下文，让 LLM 知道已有信息并判断是否需要更新。"""
+        import re
+        try:
+            svc = get_memory_service(self.user_id)
+            items = []
+            for v in (svc._all_local() or {}).values():
+                m = re.match(r"([^：]+)：(.*)", v.get("text", ""))
+                if m:
+                    items.append(f"- {m.group(1).strip()}：{m.group(2).strip()}")
+            if items:
+                return (
+                    "\n【已知用户信息】\n" + "\n".join(items) +
+                    "\n如以上信息有变化（情绪转变、偏好改变、状态更新等），请在 memory 中填写 action: update。"
+                )
+        except Exception:
+            pass
+        return ""
+
     def _auto_save_memory(self, message: str, parsed: AgentOutput) -> None:
-        """根据 LLM 输出的 memory 字段保存/更新用户信息。"""
+        """处理 LLM 声明的记忆保存/更新（LLM 已知已有信息，由它决定 save 还是 update）。"""
         if not parsed.memory:
             return
         svc = get_memory_service(self.user_id)
@@ -313,7 +336,6 @@ class LifeCopilotAgent:
                 svc.save_memory(text, tags=tags, source=f"llm_{action}")
                 act_label = "更新" if action == "update" else "保存"
                 print(f"  [记忆 {act_label}] {item.category}: {item.content[:60]}")
-                logger.info("Memory %s [%s]: %s", action, item.category, item.content[:80])
             except Exception as e:
                 logger.warning("Memory save failed for %s: %s", item.category, e)
 

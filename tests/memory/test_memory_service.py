@@ -4,17 +4,21 @@ Chroma 和 Neo4j 默认禁用，仅测试纯内存 fallback 路径，
 确保后端不可用时系统仍正常工作。
 """
 
+import os
 import pytest
 from lifecopilot.core.config import reload_settings
-from lifecopilot.memory.service import MemoryService, clear_cache
+from lifecopilot.memory.service import MemoryService, clear_cache, MEMORY_DIR
 from lifecopilot.memory import get_memory_service
 
 
 @pytest.fixture(autouse=True)
-def _disable_backends(monkeypatch):
-    """所有测试禁用 Chroma 和 Neo4j，只测 local fallback。"""
+def _disable_backends(monkeypatch, tmp_path):
+    """所有测试禁用 Chroma 和 Neo4j，使用临时目录避免文件残留。"""
     monkeypatch.setenv("CHROMA_ENABLED", "false")
     monkeypatch.setenv("NEO4J_ENABLED", "false")
+    # 用 tmp_path 覆盖 MEMORY_DIR
+    import lifecopilot.memory.service as svc_mod
+    svc_mod.MEMORY_DIR = tmp_path / "memory"
     reload_settings()
     clear_cache()
     yield
