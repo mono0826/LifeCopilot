@@ -214,6 +214,30 @@ header h1 {
   margin: 0 0 0.75em;
 }
 
+.msg .bubble .msg-heading {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 0.75em 0 0.4em;
+  color: var(--accent);
+}
+
+.msg .bubble .msg-bullets {
+  list-style: none;
+  margin: 0.25em 0 0.5em;
+  padding: 0;
+}
+
+.msg .bubble .msg-bullets li {
+  padding: 0.15em 0;
+  line-height: 1.5;
+}
+
+.msg .bubble .msg-bullets li::before {
+  content: "•";
+  color: var(--accent);
+  margin-right: 0.5em;
+}
+
 .msg .bubble .msg-para:last-child {
   margin-bottom: 0;
 }

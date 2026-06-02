@@ -297,15 +297,19 @@ class MemoryService:
     # ---- 全局信息（与会话无关的静态信息） ----
 
     def get_global(self) -> dict[str, str]:
-        """返回全局静态信息（keep_history=false 的条目），按分类名→内容。"""
+        """返回全局静态信息，key→内容（带 _key 后缀区分同名分类）。"""
         result: dict[str, str] = {}
         for v in self._local.values():
             if v.get("_keep_history") or v.get("_key", "").endswith("_mood"):
-                continue  # 跳过时间敏感的
+                continue
             text = v.get("text", "")
+            entry_key = v.get("_key", "")
             m = re.match(r"([^：]+)：(.*)", text)
             if m:
-                result[m.group(1).strip()] = m.group(2).strip()
+                cat = m.group(1).strip()
+                val = m.group(2).strip()
+                label = f"{cat}({entry_key})" if entry_key else cat
+                result[label] = val
         return result
 
     # ---- 总结归档 ----

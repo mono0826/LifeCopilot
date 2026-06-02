@@ -141,9 +141,7 @@ class LifeCopilotAgent:
     # ==================== 两步骤 ====================
 
     def _llm_call(self, system: str, history: str, message: str, strategy_hint: str = "") -> str:
-        memory_ctx = self._load_memory_context()
-        input_text = f"{message}\n{memory_ctx}" if memory_ctx else message
-        text = SYSTEM_TEMPLATE.format(system=system, strategy_hint=strategy_hint, chat_history=history or "（无历史）", input=input_text)
+        text = SYSTEM_TEMPLATE.format(system=system, strategy_hint=strategy_hint, chat_history=history or "（无历史）", input=message)
         resp = self.llm.invoke([HumanMessage(content=text)])
         return resp.content if hasattr(resp, "content") else str(resp)
 
@@ -166,9 +164,9 @@ class LifeCopilotAgent:
             logger.exception("Tool %s failed", tool_name)
             return json.dumps({"kind": "error", "hint": str(e)[:200]}, ensure_ascii=False)
 
-    def _run_two_step(self, message: str, history: str, strategy_hint: str) -> AgentOutput:
+    def _run_two_step(self, message: str, history: str, strategy_hint: str, global_ctx: str = "") -> AgentOutput:
         """两步法：LLM 决定 → 如有工具则执行 → LLM 最终回答。"""
-        system = self._load_system_prompt()
+        system = self._load_system_prompt() + global_ctx
         raw1 = self._llm_call(system, history, message, strategy_hint)
         parsed1 = parse_output(raw1)
         logger.info("Step1: importance=%d tool_request=%s", parsed1.importance, parsed1.tool_request is not None)
@@ -215,7 +213,8 @@ class LifeCopilotAgent:
             raw = self._run_direct(message, history, strategy_hint)
             parsed = parse_output(raw)
         else:
-            parsed = self._run_two_step(message, history, strategy_hint)
+            global_ctx = state.metadata.get("_global_info", "")
+            parsed = self._run_two_step(message, history, strategy_hint, global_ctx)
 
         self._print_structured(message, parsed)
         self._auto_save_memory(message, parsed)
@@ -246,7 +245,8 @@ class LifeCopilotAgent:
             return
 
         # 先走两步骤第一轮（获取重要性 + 判断是否需要工具）
-        system = self._load_system_prompt()
+        global_ctx = state.metadata.get("_global_info", "")
+        system = self._load_system_prompt() + global_ctx
         try:
             yield {"type": "status", "content": "思考中…"}
             raw1 = await self._async_llm_call(system, history, message, strategy_hint)
@@ -289,9 +289,7 @@ class LifeCopilotAgent:
     # ==================== 辅助 ====================
 
     async def _async_llm_call(self, system: str, history: str, message: str, strategy_hint: str = "") -> str:
-        memory_ctx = self._load_memory_context()
-        input_text = f"{message}\n{memory_ctx}" if memory_ctx else message
-        text = SYSTEM_TEMPLATE.format(system=system, strategy_hint=strategy_hint, chat_history=history or "（无历史）", input=input_text)
+        text = SYSTEM_TEMPLATE.format(system=system, strategy_hint=strategy_hint, chat_history=history or "（无历史）", input=message)
         resp = await self.llm.ainvoke([HumanMessage(content=text)])
         return resp.content if hasattr(resp, "content") else str(resp)
 

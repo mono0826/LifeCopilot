@@ -78,7 +78,12 @@ function formatInline(text) {
  */
 function formatMessageHtml(text) {
   if (!text) return "";
-  const normalized = text.replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  // 如果文本中没有换行但有一排 - 开头的列表项，按 - 拆分换行
+  let t = text.replace(/\r\n/g, "\n");
+  if (!t.includes("\n") && t.includes(" - ")) {
+    t = t.replace(/ - /g, "\n");
+  }
+  const normalized = t.replace(/\n{3,}/g, "\n\n").trim();
   const lines = normalized.split("\n");
   const listItemRe =
     /^([\p{Extended_Pictographic}\u2600-\u27BF][\uFE0F\u200D]*)\s*\*\*(.+?)\*\*[：:]\s*(.*)$/u;
@@ -105,6 +110,19 @@ function formatMessageHtml(text) {
       flushPara();
       continue;
     }
+    // ## 标题
+    if (line.startsWith("## ")) {
+      flushList();
+      flushPara();
+      parts.push({ type: "h3", html: formatInline(line.slice(3).trim()) });
+      continue;
+    }
+    // - 列表项
+    if (line.startsWith("- ")) {
+      flushPara();
+      listItems.push(line.slice(2).trim());
+      continue;
+    }
     const m = line.match(listItemRe);
     if (m) {
       flushPara();
@@ -120,6 +138,10 @@ function formatMessageHtml(text) {
   return parts
     .map((p) => {
       if (p.type === "p") return `<p class="msg-para">${p.html}</p>`;
+      if (p.type === "h3") return `<h3 class="msg-heading">${p.html}</h3>`;
+      if (p.type === "ul" && typeof p.items[0] === "string") {
+        return `<ul class="msg-bullets">${p.items.map(i => `<li>${formatInline(i)}</li>`).join("")}</ul>`;
+      }
       const items = p.items
         .map(
           (it) =>

@@ -20,6 +20,18 @@ def get_session_store() -> dict[str, ConversationState]:
 def create_session(user_id: str = "default") -> ConversationState:
     session_id = str(uuid.uuid4())
     state = ConversationState(session_id=session_id, user_id=user_id)
+    # 创建会话时自动加载全局信息
+    try:
+        from lifecopilot.memory import get_memory_service
+        svc = get_memory_service(user_id)
+        global_info = svc.get_global()
+        if global_info:
+            items = [f"- {k}：{v}" for k, v in global_info.items()]
+            ctx = "\n【我知道的关于你的信息】\n" + "\n".join(items)
+            state.metadata["_global_info"] = ctx
+            print(f"load global info for session {session_id} user {user_id}:\n{ctx}")
+    except Exception:
+        pass
     _sessions[session_id] = state
     return state
 
