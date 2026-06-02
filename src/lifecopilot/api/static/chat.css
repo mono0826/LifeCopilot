@@ -287,6 +287,28 @@ header h1 {
   border-bottom-left-radius: 4px;
 }
 
+.graph-status {
+  font-size: 0.8125rem;
+  margin-right: auto;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.graph-status.loading {
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: graph-spin 0.7s linear infinite;
+}
+@keyframes graph-spin {
+  to { transform: rotate(360deg); }
+}
+.graph-status.done { color: #10b981; }
+.graph-status.error { color: var(--danger); }
+
 .intent-box {
   width: 100%;
   margin-top: 8px;
@@ -472,7 +494,7 @@ header h1 {
   width: min(380px, 92vw);
 }
 .panel-wide {
-  width: min(700px, 95vw);
+  width: min(960px, 120vw);
 }
 
 #graph-container {

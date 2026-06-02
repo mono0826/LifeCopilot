@@ -17,6 +17,7 @@ const els = {
   graphSvg: document.getElementById("graph-svg"),
   closeGraph: document.getElementById("close-graph"),
   refreshGraph: document.getElementById("refresh-graph"),
+  graphStatus: document.getElementById("graph-status"),
   apiKeyInput: document.getElementById("api-key"),
   userIdInput: document.getElementById("user-id"),
   saveSettingsBtn: document.getElementById("save-settings"),
@@ -489,16 +490,17 @@ function closeSettings() {
 
 const GRAPH_COLORS = {
   User: "#3b82f6",
-  Emotion: "#f59e0b",
-  Preference: "#10b981",
-  Name: "#8b5cf6",
-  Age: "#ec4899",
-  Address: "#14b8a6",
-  Work: "#f97316",
-  Health: "#ef4444",
-  Habit: "#06b6d4",
-  Birthday: "#eab308",
-  Contact: "#a855f7",
+  Emotion: "#f59e0b", 情绪: "#f59e0b",
+  Preference: "#10b981", 偏好: "#10b981",
+  Name: "#8b5cf6", 姓名: "#8b5cf6",
+  Age: "#ec4899", 年龄: "#ec4899",
+  Address: "#14b8a6", 地址: "#14b8a6",
+  Work: "#f97316", 工作: "#f97316",
+  Health: "#ef4444", 健康: "#ef4444",
+  Habit: "#06b6d4", 习惯: "#06b6d4",
+  Birthday: "#eab308", 生日: "#eab308",
+  Contact: "#a855f7", 联系方式: "#a855f7",
+  社交关系: "#0ea5e9",
   Other: "#6b7280",
 };
 
@@ -513,7 +515,7 @@ function renderGraph(data) {
   const svg = els.graphSvg;
   const rect = svg.parentElement.getBoundingClientRect();
   const w = rect.width || 600;
-  const h = 400;
+  const h = 500;
   svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
   svg.innerHTML = "";
   _graphZoom = { scale: 1, tx: 0, ty: 0 };
@@ -523,90 +525,123 @@ function renderGraph(data) {
     return;
   }
 
-  // 力导向布局
-  const nodes = data.nodes.map((n) => ({
-    ...n,
-    x: w / 2 + (Math.random() - 0.5) * w * 0.6,
-    y: 100 + Math.random() * 200,
-    vx: 0, vy: 0,
-  }));
+  // 按列布局：每列一个分支（枢纽+子节点 或 单叶子），列间不重叠
+  const nodes = data.nodes.map((n) => ({ ...n, x: 0, y: 0 }));
   const edges = data.edges || [];
 
-  for (let iter = 0; iter < 60; iter++) {
-    for (let i = 0; i < nodes.length; i++) {
-      for (let j = i + 1; j < nodes.length; j++) {
-        const dx = nodes[j].x - nodes[i].x;
-        const dy = nodes[j].y - nodes[i].y;
-        const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
-        const force = 3000 / (dist * dist);
-        const fx = (dx / dist) * force;
-        const fy = (dy / dist) * force;
-        nodes[i].vx -= fx; nodes[i].vy -= fy;
-        nodes[j].vx += fx; nodes[j].vy += fy;
-      }
-    }
-    for (const e of edges) {
-      const src = nodes.find(n => n.id === e.source);
-      const tgt = nodes.find(n => n.id === e.target);
-      if (!src || !tgt) continue;
-      const dx = tgt.x - src.x;
-      const dy = tgt.y - src.y;
-      const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
-      const force = dist * 0.03;
-      src.vx += dx * force; src.vy += dy * force;
-      tgt.vx -= dx * force; tgt.vy -= dy * force;
-    }
-    // 用户节点固定居中
-    const uNode = nodes.find(n => n.type === "User");
-    if (uNode) { uNode.vx = 0; uNode.vy = 0; uNode.x = w / 2; uNode.y = 60; }
-    for (const n of nodes) {
-      n.x += n.vx; n.y += n.vy;
-      n.vx *= 0.85; n.vy *= 0.85;
-      n.x = Math.max(40, Math.min(w - 40, n.x));
-      n.y = Math.max(30, Math.min(h - 20, n.y));
-    }
+  const hubIds = new Set(nodes.filter(n => n.id.endsWith("_hub") || n.type === "hub").map(n => n.id));
+
+  // 构建列：每个枢纽一列，每个直连叶子一列
+  const hubs = nodes.filter(n => hubIds.has(n.id));
+  const leaves = nodes.filter(n => n.id !== "user" && !hubIds.has(n.id));
+  const totalCols = hubs.length + leaves.length;
+  const colW = Math.max(100, (w - 60) / Math.max(totalCols, 1));
+  const contentW = Math.max(w, totalCols * colW + 60);
+  svg.setAttribute("viewBox", `0 0 ${contentW} ${h}`);
+
+  const userNode = nodes.find(n => n.id === "user");
+  if (userNode) { userNode.x = contentW / 2; userNode.y = 50; }
+
+  let colIdx = 0;
+  // 枢纽列：枢纽在第 1 层，子节点在第 2 层
+  for (const hn of hubs) {
+    const cx = 30 + colIdx * colW + colW / 2;
+    hn.x = cx; hn.y = 150;
+    const kidEdges = edges.filter(e => e.target === hn.id && e.source !== "user");
+    kidEdges.forEach((ke, ki) => {
+      const kn = nodes.find(n => n.id === ke.source);
+      if (kn) { kn.x = cx + (ki - (kidEdges.length - 1) / 2) * 70; kn.y = 260; }
+    });
+    colIdx++;
+  }
+  // 叶子列：叶子在第 2 层
+  for (const ln of leaves) {
+    const cx = 30 + colIdx * colW + colW / 2;
+    ln.x = cx; ln.y = 260;
+    colIdx++;
   }
 
   // 用 <g> 包裹，支持 zoom/pan
   const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
 
-  // 画边
+  // 画边（每组用 <g> 包裹，存储 targetId）
+  const edgeMap = {};
   for (const e of data.edges || []) {
     const src = nodes.find(n => n.id === e.source);
     const tgt = nodes.find(n => n.id === e.target);
     if (!src || !tgt) continue;
+    const eg = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    eg.dataset.source = e.source;
+    eg.dataset.target = e.target;
     const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
     line.setAttribute("x1", src.x); line.setAttribute("y1", src.y);
     line.setAttribute("x2", tgt.x); line.setAttribute("y2", tgt.y);
     line.setAttribute("stroke", "#2d3a4f");
     line.setAttribute("stroke-width", "1.5");
-    const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-    title.textContent = e.relation + (e.time ? ` (${e.time})` : "");
-    line.appendChild(title);
-    g.appendChild(line);
+    line.setAttribute("opacity", "0.65");
+    eg.appendChild(line);
+    const midX = (src.x + tgt.x) / 2;
+    const midY = (src.y + tgt.y) / 2 - 8;
+    const lbl = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    lbl.setAttribute("x", midX); lbl.setAttribute("y", midY);
+    lbl.setAttribute("text-anchor", "middle");
+    lbl.setAttribute("fill", "#6b7280");
+    lbl.setAttribute("font-size", "10");
+    lbl.setAttribute("opacity", "0.65");
+    lbl.textContent = e.relation;
+    eg.appendChild(lbl);
+    g.appendChild(eg);
+    // 按 targetId 索引边
+    if (!edgeMap[e.target]) edgeMap[e.target] = [];
+    edgeMap[e.target].push(eg);
+    if (!edgeMap[e.source]) edgeMap[e.source] = [];
+    edgeMap[e.source].push(eg);
   }
 
-  // 画节点
+  // 画节点（每组用 <g> 包裹）
   for (const n of nodes) {
-    const opacity = n.opacity || 1;
     const r = n.size || 18;
+    const ng = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    ng.dataset.nodeId = n.id;
     const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
     circle.setAttribute("cx", n.x); circle.setAttribute("cy", n.y);
     circle.setAttribute("r", r);
     circle.setAttribute("fill", getGraphColor(n.type));
-    circle.setAttribute("opacity", opacity);
+    circle.setAttribute("opacity", "0.85");
+    ng.appendChild(circle);
     const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
     title.textContent = `${n.type}: ${n.label}${n.time ? `\n${n.time}` : ""}`;
     circle.appendChild(title);
-    g.appendChild(circle);
     const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
     text.setAttribute("x", n.x); text.setAttribute("y", n.y + r + 14);
     text.setAttribute("text-anchor", "middle");
     text.setAttribute("fill", "#e7ecf3");
     text.setAttribute("font-size", "11");
-    text.setAttribute("opacity", opacity);
+    text.setAttribute("opacity", "0.65");
     text.textContent = n.label.length > 12 ? n.label.slice(0, 12) + "…" : n.label;
-    g.appendChild(text);
+    ng.appendChild(text);
+    // 悬浮高亮：节点 + 关联边
+    ng.addEventListener("mouseenter", () => {
+      circle.setAttribute("opacity", "1");
+      text.setAttribute("opacity", "1");
+      text.setAttribute("font-weight", "bold");
+      (edgeMap[n.id] || []).forEach(eg => {
+        eg.querySelector("line").setAttribute("opacity", "0.9");
+        const lbl = eg.querySelector("text");
+        if (lbl) lbl.setAttribute("opacity", "1");
+      });
+    });
+    ng.addEventListener("mouseleave", () => {
+      circle.setAttribute("opacity", "0.85");
+      text.setAttribute("opacity", "0.65");
+      text.setAttribute("font-weight", "normal");
+      (edgeMap[n.id] || []).forEach(eg => {
+        eg.querySelector("line").setAttribute("opacity", "0.65");
+        const lbl = eg.querySelector("text");
+        if (lbl) lbl.setAttribute("opacity", "0.65");
+      });
+    });
+    g.appendChild(ng);
   }
 
   svg.appendChild(g);
@@ -666,24 +701,39 @@ function applyGraphTransform(svg, g) {
   g.setAttribute("transform", `translate(${tx},${ty}) scale(${scale})`);
 }
 
-async function loadGraph() {
+async function loadGraph(isRefresh = false) {
   if (!state.apiKey) { console.warn("loadGraph: no apiKey"); return; }
   try {
+    if (isRefresh) {
+      if (els.graphStatus) {
+        els.graphStatus.className = "graph-status loading";
+        els.graphStatus.innerHTML = "";
+      }
+      const rebuildUrl = `${state.apiPrefix}/memory/graph/rebuild?user_id=${encodeURIComponent(state.userId)}`;
+      await fetch(rebuildUrl, { method: "POST", headers: headers() });
+    }
     const url = `${state.apiPrefix}/memory/graph?user_id=${encodeURIComponent(state.userId)}`;
-    console.log("loadGraph fetching:", url);
     const res = await fetch(url, { headers: headers() });
     if (!res.ok) { console.warn("loadGraph response:", res.status); return; }
     const data = await res.json();
-    console.log("loadGraph data:", data);
     renderGraph(data);
+    if (isRefresh && els.graphStatus) {
+      els.graphStatus.className = "graph-status done";
+      els.graphStatus.textContent = "✓ 刷新完成";
+      setTimeout(() => { els.graphStatus.textContent = ""; els.graphStatus.className = "graph-status"; }, 2000);
+    }
   } catch (e) {
     console.error("loadGraph error:", e);
+    if (isRefresh && els.graphStatus) {
+      els.graphStatus.textContent = "✗ 刷新失败";
+      els.graphStatus.className = "graph-status error";
+    }
   }
 }
 
 function openGraph() {
   els.graphOverlay.classList.add("open");
-  loadGraph();
+  loadGraph(true);
 }
 
 function closeGraph() {
@@ -704,7 +754,7 @@ els.input.addEventListener("input", () => {
 els.settingsBtn.addEventListener("click", openSettings);
 els.graphBtn.addEventListener("click", openGraph);
 els.closeGraph.addEventListener("click", closeGraph);
-els.refreshGraph.addEventListener("click", loadGraph);
+els.refreshGraph.addEventListener("click", () => loadGraph(true));
 els.graphOverlay.addEventListener("click", (e) => {
   if (e.target === els.graphOverlay) closeGraph();
 });

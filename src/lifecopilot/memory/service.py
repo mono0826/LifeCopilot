@@ -271,7 +271,7 @@ class MemoryService:
     def _all_local(self) -> dict[str, Any]:
         """返回所有本地记忆（含时间敏感）。"""
         self._ensure_temporal_loaded()
-        return {k: {"id": k, "text": v["text"], "tags": v["tags"]} for k, v in self._local.items()}
+        return {k: {"id": k, "text": v["text"], "tags": v["tags"], "key": v.get("_key", "")} for k, v in self._local.items() if not k.startswith("__")}
 
     def _search_local(self, query: str, top_k: int) -> list[dict[str, Any]]:
         if not query or not query.strip():
@@ -333,14 +333,21 @@ class MemoryService:
         nodes: list[dict[str, Any]] = []
         edges: list[dict[str, Any]] = []
 
-        # 用户节点：优先用姓名，没有则用 user_id
+        # 用户节点：优先用 key=user_name，其次用姓名标签，没有则用 user_id
         user_label = self.user_id
         for k, v in self._local.items():
-            if "姓名" in (v.get("tags") or []):
+            if v.get("_key") == "user_name":
                 m2 = re.search(r"：(.*)", v.get("text", ""))
                 if m2:
                     user_label = m2.group(1).strip()
                     break
+        if user_label == self.user_id:
+            for k, v in self._local.items():
+                if "姓名" in (v.get("tags") or []):
+                    m2 = re.search(r"：(.*)", v.get("text", ""))
+                    if m2:
+                        user_label = m2.group(1).strip()
+                        break
         nodes.append({"id": "user", "label": user_label, "type": "User", "size": 28})
 
         # 分类枢纽节点（来自总结归档）
@@ -368,10 +375,11 @@ class MemoryService:
                     })
                     summary_categories.add(cat_key)
 
-        # 原始条目节点
+        # 原始条目节点（跳过 __ 开头的内部条目）
         seen_categories: set[str] = set()
-        cat_index: dict[str, int] = {}
         for k, v in self._local.items():
+            if k.startswith("__"):
+                continue
             text = v.get("text", "")
             tags = v.get("tags", [])
             created_at = v.get("created_at", "")

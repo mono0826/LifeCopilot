@@ -327,21 +327,31 @@ class LifeCopilotAgent:
         return ""
 
     def _auto_save_memory(self, message: str, parsed: AgentOutput) -> None:
-        """处理 LLM 声明的记忆保存/更新，LLM 全权决定存什么。"""
+        """处理 LLM 声明的记忆保存/更新，并更新知识图谱。"""
         if not parsed.memory:
             return
         svc = get_memory_service(self.user_id)
+        saved_items = []
         for item in parsed.memory:
             try:
                 action = "update" if item.action == "update" else "save"
                 tags = [item.category, "个人信息"]
                 text = f"{item.category}：{item.content}"
                 svc.save_memory(text, tags=tags, source=f"llm_{action}", keep_history=item.keep_history, key=item.key)
+                saved_items.append({"category": item.category, "content": item.content, "action": action, "key": item.key})
                 act_label = "更新" if action == "update" else "保存"
                 history_label = " 历史" if item.keep_history else ""
                 print(f"  [记忆{history_label} {act_label}] {item.category}: {item.content[:60]}")
             except Exception as e:
                 logger.warning("Memory save failed for %s: %s", item.category, e)
+
+        # 更新知识图谱
+        if saved_items and not self._uses_mock():
+            try:
+                from lifecopilot.agent.knowledge_graph import update_graph
+                update_graph(self.llm, self.user_id, saved_items)
+            except Exception as e:
+                logger.debug("Graph update failed: %s", e)
 
         # 每 5 次保存触发一次总结归档
         if svc.needs_summary() and not self._uses_mock():
