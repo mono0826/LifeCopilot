@@ -5,6 +5,7 @@ const els = {
   input: document.getElementById("message-input"),
   sendBtn: document.getElementById("send-btn"),
   settingsBtn: document.getElementById("settings-btn"),
+  graphBtn: document.getElementById("graph-btn"),
   newChatBtn: document.getElementById("new-chat-btn"),
   newChatSidebar: document.getElementById("new-chat-sidebar"),
   sessionList: document.getElementById("session-list"),
@@ -12,6 +13,10 @@ const els = {
   sidebar: document.getElementById("sidebar"),
   toggleSidebar: document.getElementById("toggle-sidebar"),
   overlay: document.getElementById("settings-overlay"),
+  graphOverlay: document.getElementById("graph-overlay"),
+  graphSvg: document.getElementById("graph-svg"),
+  closeGraph: document.getElementById("close-graph"),
+  refreshGraph: document.getElementById("refresh-graph"),
   apiKeyInput: document.getElementById("api-key"),
   userIdInput: document.getElementById("user-id"),
   saveSettingsBtn: document.getElementById("save-settings"),
@@ -249,20 +254,24 @@ async function consumeSseStream(response, onEvent) {
 
 function renderFollowUps(rootEl, items) {
   if (!rootEl || !items?.length) return;
-  const container = document.createElement("div");
-  container.className = "follow-ups";
-  container.innerHTML = items.map(q =>
-    `<button type="button" class="follow-up-chip" data-text="${escapeHtml(q)}">${escapeHtml(q)}</button>`
-  ).join("");
-  container.addEventListener("click", (e) => {
-    const btn = e.target.closest(".follow-up-chip");
-    if (btn && btn.dataset.text) {
-      els.input.value = btn.dataset.text;
+  const box = document.createElement("div");
+  box.className = "intent-box";
+  const list = document.createElement("div");
+  list.className = "intent-list";
+  items.forEach(q => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "intent-chip";
+    chip.textContent = q;
+    chip.addEventListener("click", () => {
+      els.input.value = q;
       els.input.style.height = "auto";
-      els.input.focus();
-    }
+      sendMessage();
+    });
+    list.appendChild(chip);
   });
-  rootEl.appendChild(container);
+  box.appendChild(list);
+  rootEl.appendChild(box);
 }
 
 function setLoading(on) {
@@ -419,13 +428,13 @@ async function sendMessage() {
           state.sessionId = ev.session_id;
           localStorage.setItem("lifecopilot_session_id", state.sessionId);
         }
-        if (ev.reply) fullReply = ev.reply;
+        if (ev.reply !== undefined) fullReply = ev.reply;
         if (ev.structured?.follow_up) {
           followUps = ev.structured.follow_up;
         }
       }
     });
-    finishAssistantStream(streamUi, fullReply || "(空回复)");
+    finishAssistantStream(streamUi, fullReply || "抱歉，暂时没有获取到回复");
     if (followUps?.length) {
       renderFollowUps(streamUi.root, followUps);
     }
@@ -454,6 +463,211 @@ function closeSettings() {
   els.overlay.classList.remove("open");
 }
 
+// ==================== 知识图谱 ====================
+
+const GRAPH_COLORS = {
+  User: "#3b82f6",
+  Emotion: "#f59e0b",
+  Preference: "#10b981",
+  Name: "#8b5cf6",
+  Age: "#ec4899",
+  Address: "#14b8a6",
+  Work: "#f97316",
+  Health: "#ef4444",
+  Habit: "#06b6d4",
+  Birthday: "#eab308",
+  Contact: "#a855f7",
+  Other: "#6b7280",
+};
+
+function getGraphColor(type) {
+  return GRAPH_COLORS[type] || GRAPH_COLORS.Other;
+}
+
+/* 图谱缩放状态 */
+let _graphZoom = { scale: 1, tx: 0, ty: 0 };
+
+function renderGraph(data) {
+  const svg = els.graphSvg;
+  const rect = svg.parentElement.getBoundingClientRect();
+  const w = rect.width || 600;
+  const h = 400;
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  svg.innerHTML = "";
+  _graphZoom = { scale: 1, tx: 0, ty: 0 };
+
+  if (!data?.nodes?.length) {
+    svg.innerHTML = `<text x="${w/2}" y="${h/2}" text-anchor="middle" fill="#8b9cb3" font-size="14">暂无数据</text>`;
+    return;
+  }
+
+  // 力导向布局
+  const nodes = data.nodes.map((n) => ({
+    ...n,
+    x: w / 2 + (Math.random() - 0.5) * w * 0.6,
+    y: 100 + Math.random() * 200,
+    vx: 0, vy: 0,
+  }));
+  const edges = data.edges || [];
+
+  for (let iter = 0; iter < 60; iter++) {
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const dx = nodes[j].x - nodes[i].x;
+        const dy = nodes[j].y - nodes[i].y;
+        const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
+        const force = 3000 / (dist * dist);
+        const fx = (dx / dist) * force;
+        const fy = (dy / dist) * force;
+        nodes[i].vx -= fx; nodes[i].vy -= fy;
+        nodes[j].vx += fx; nodes[j].vy += fy;
+      }
+    }
+    for (const e of edges) {
+      const src = nodes.find(n => n.id === e.source);
+      const tgt = nodes.find(n => n.id === e.target);
+      if (!src || !tgt) continue;
+      const dx = tgt.x - src.x;
+      const dy = tgt.y - src.y;
+      const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
+      const force = dist * 0.03;
+      src.vx += dx * force; src.vy += dy * force;
+      tgt.vx -= dx * force; tgt.vy -= dy * force;
+    }
+    // 用户节点固定居中
+    const uNode = nodes.find(n => n.type === "User");
+    if (uNode) { uNode.vx = 0; uNode.vy = 0; uNode.x = w / 2; uNode.y = 60; }
+    for (const n of nodes) {
+      n.x += n.vx; n.y += n.vy;
+      n.vx *= 0.85; n.vy *= 0.85;
+      n.x = Math.max(40, Math.min(w - 40, n.x));
+      n.y = Math.max(30, Math.min(h - 20, n.y));
+    }
+  }
+
+  // 用 <g> 包裹，支持 zoom/pan
+  const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+
+  // 画边
+  for (const e of data.edges || []) {
+    const src = nodes.find(n => n.id === e.source);
+    const tgt = nodes.find(n => n.id === e.target);
+    if (!src || !tgt) continue;
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    line.setAttribute("x1", src.x); line.setAttribute("y1", src.y);
+    line.setAttribute("x2", tgt.x); line.setAttribute("y2", tgt.y);
+    line.setAttribute("stroke", "#2d3a4f");
+    line.setAttribute("stroke-width", "1.5");
+    const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    title.textContent = e.relation + (e.time ? ` (${e.time})` : "");
+    line.appendChild(title);
+    g.appendChild(line);
+  }
+
+  // 画节点
+  for (const n of nodes) {
+    const opacity = n.opacity || 1;
+    const r = n.size || 18;
+    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    circle.setAttribute("cx", n.x); circle.setAttribute("cy", n.y);
+    circle.setAttribute("r", r);
+    circle.setAttribute("fill", getGraphColor(n.type));
+    circle.setAttribute("opacity", opacity);
+    const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    title.textContent = `${n.type}: ${n.label}${n.time ? `\n${n.time}` : ""}`;
+    circle.appendChild(title);
+    g.appendChild(circle);
+    const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    text.setAttribute("x", n.x); text.setAttribute("y", n.y + r + 14);
+    text.setAttribute("text-anchor", "middle");
+    text.setAttribute("fill", "#e7ecf3");
+    text.setAttribute("font-size", "11");
+    text.setAttribute("opacity", opacity);
+    text.textContent = n.label.length > 12 ? n.label.slice(0, 12) + "…" : n.label;
+    g.appendChild(text);
+  }
+
+  svg.appendChild(g);
+  applyGraphTransform(svg, g);
+
+  // ---- 缩放/平移事件 ----
+  let isPanning = false, startX, startY, startTx, startTy;
+
+  svg.onwheel = (e) => {
+    e.preventDefault();
+    const rect2 = svg.getBoundingClientRect();
+    const mx = e.clientX - rect2.left;
+    const my = e.clientY - rect2.top;
+    const factor = e.deltaY < 0 ? 1.12 : 0.88;
+    const ns = Math.max(0.3, Math.min(5, _graphZoom.scale * factor));
+    // 以鼠标位置为中心缩放
+    _graphZoom.tx = mx - (mx - _graphZoom.tx) * (ns / _graphZoom.scale);
+    _graphZoom.ty = my - (my - _graphZoom.ty) * (ns / _graphZoom.scale);
+    _graphZoom.scale = ns;
+    applyGraphTransform(svg, g);
+  };
+
+  svg.onmousedown = (e) => {
+    if (e.button !== 0) return;
+    isPanning = true;
+    startX = e.clientX; startY = e.clientY;
+    startTx = _graphZoom.tx; startTy = _graphZoom.ty;
+    svg.style.cursor = "grabbing";
+    e.preventDefault();
+  };
+
+  window.onmousemove = (e) => {
+    if (!isPanning) return;
+    _graphZoom.tx = startTx + (e.clientX - startX);
+    _graphZoom.ty = startTy + (e.clientY - startY);
+    applyGraphTransform(svg, g);
+  };
+
+  window.onmouseup = () => {
+    if (isPanning) {
+      isPanning = false;
+      svg.style.cursor = "grab";
+    }
+  };
+
+  // 双击重置缩放
+  svg.ondblclick = () => {
+    _graphZoom = { scale: 1, tx: 0, ty: 0 };
+    applyGraphTransform(svg, g);
+  };
+
+  svg.style.cursor = "grab";
+}
+
+function applyGraphTransform(svg, g) {
+  const { scale, tx, ty } = _graphZoom;
+  g.setAttribute("transform", `translate(${tx},${ty}) scale(${scale})`);
+}
+
+async function loadGraph() {
+  if (!state.apiKey) { console.warn("loadGraph: no apiKey"); return; }
+  try {
+    const url = `${state.apiPrefix}/memory/graph?user_id=${encodeURIComponent(state.userId)}`;
+    console.log("loadGraph fetching:", url);
+    const res = await fetch(url, { headers: headers() });
+    if (!res.ok) { console.warn("loadGraph response:", res.status); return; }
+    const data = await res.json();
+    console.log("loadGraph data:", data);
+    renderGraph(data);
+  } catch (e) {
+    console.error("loadGraph error:", e);
+  }
+}
+
+function openGraph() {
+  els.graphOverlay.classList.add("open");
+  loadGraph();
+}
+
+function closeGraph() {
+  els.graphOverlay.classList.remove("open");
+}
+
 els.sendBtn.addEventListener("click", sendMessage);
 els.input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
@@ -466,6 +680,12 @@ els.input.addEventListener("input", () => {
   els.input.style.height = Math.min(els.input.scrollHeight, 140) + "px";
 });
 els.settingsBtn.addEventListener("click", openSettings);
+els.graphBtn.addEventListener("click", openGraph);
+els.closeGraph.addEventListener("click", closeGraph);
+els.refreshGraph.addEventListener("click", loadGraph);
+els.graphOverlay.addEventListener("click", (e) => {
+  if (e.target === els.graphOverlay) closeGraph();
+});
 els.newChatBtn.addEventListener("click", newChat);
 els.newChatSidebar?.addEventListener("click", newChat);
 els.saveSettingsBtn.addEventListener("click", saveSettings);

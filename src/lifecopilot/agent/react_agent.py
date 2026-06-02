@@ -229,11 +229,15 @@ class LifeCopilotAgent:
 
         if self._uses_mock():
             yield {"type": "status", "content": "生成回复中…"}
+            tokens = []
             async for event in stream_direct(self, message, history, strategy_hint):
+                if event.get("type") == "token":
+                    tokens.append(str(event.get("content", "")))
                 yield event
+            reply_text = "".join(tokens)
             state.add_user_message(message)
-            state.add_ai_message("")
-            yield {"type": "done", "session_id": state.session_id, "reply": "", "metadata": {"mode": "mock"}}
+            state.add_ai_message(reply_text)
+            yield {"type": "done", "session_id": state.session_id, "reply": reply_text, "metadata": {"mode": "mock"}}
             return
 
         # 先走两步骤第一轮（获取重要性 + 判断是否需要工具）
@@ -324,7 +328,7 @@ class LifeCopilotAgent:
         return ""
 
     def _auto_save_memory(self, message: str, parsed: AgentOutput) -> None:
-        """处理 LLM 声明的记忆保存/更新（LLM 已知已有信息，由它决定 save 还是 update）。"""
+        """处理 LLM 声明的记忆保存/更新（LLM 已知已有信息，由它决定 save/update/keep_history）。"""
         if not parsed.memory:
             return
         svc = get_memory_service(self.user_id)
@@ -333,11 +337,44 @@ class LifeCopilotAgent:
                 action = "update" if item.action == "update" else "save"
                 tags = [item.category, "个人信息"]
                 text = f"{item.category}：{item.content}"
-                svc.save_memory(text, tags=tags, source=f"llm_{action}")
+                svc.save_memory(text, tags=tags, source=f"llm_{action}", keep_history=item.keep_history)
                 act_label = "更新" if action == "update" else "保存"
-                print(f"  [记忆 {act_label}] {item.category}: {item.content[:60]}")
+                history_label = " 历史" if item.keep_history else ""
+                print(f"  [记忆{history_label} {act_label}] {item.category}: {item.content[:60]}")
             except Exception as e:
                 logger.warning("Memory save failed for %s: %s", item.category, e)
+
+        # 每 5 次保存触发一次总结归档
+        if svc.needs_summary() and not self._uses_mock():
+            self._summarize_memory(svc)
+
+    def _summarize_memory(self, svc) -> None:
+        """用 LLM 对已保存的用户信息进行归类总结。"""
+        try:
+            items = []
+            for v in (svc._all_local() or {}).values():
+                text = v.get("text", "")
+                if text and not text.startswith("__"):
+                    items.append(f"- {text}")
+            if len(items) < 3:
+                return
+
+            prompt = (
+                "以下是保存的用户信息列表，请按类别总结归档，输出 JSON：\n"
+                + "\n".join(items) +
+                '\n\n输出格式：{"profile": {"姓名": "", "年龄": "", ...}, "preferences": [...], "emotions": [...], "work": [...], "health": [...], "habits": [...], "other": [...]}'
+                '\n每项只保留关键信息，去重合并，按时间排序。'
+            )
+            resp = self.llm.invoke([HumanMessage(content=prompt)])
+            raw = resp.content if hasattr(resp, "content") else str(resp)
+            import json, re
+            m = re.search(r"\{.*\}", raw, re.DOTALL)
+            if m:
+                summary = json.loads(m.group(0))
+                svc.set_summary(summary)
+                print(f"  [记忆 总结] {len(items)} 条信息已归档")
+        except Exception as e:
+            logger.debug("Memory summarize failed: %s", e)
 
     @staticmethod
     def _print_structured(message: str, parsed: AgentOutput, tool: str | None = None) -> None:

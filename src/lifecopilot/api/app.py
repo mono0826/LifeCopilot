@@ -7,7 +7,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from lifecopilot import __version__
-from lifecopilot.api.routers import chat, health, llm, session, ui
+from lifecopilot.api.routers import chat, health, llm, memory, session, ui
 from lifecopilot.core.config import get_settings
 
 
@@ -28,6 +28,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router, prefix=prefix)
     app.include_router(llm.router, prefix=prefix)
     app.include_router(chat.router, prefix=prefix)
+    app.include_router(memory.router, prefix=prefix)
     app.include_router(session.router, prefix=prefix)
 
     @app.get("/", include_in_schema=False)

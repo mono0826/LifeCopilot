@@ -32,6 +32,8 @@ class MemoryService:
         self._vector_init_done = False
         self._graph_init_done = False
         self._file_path = MEMORY_DIR / f"{user_id}.json"
+        self._save_count = 0
+        self._summary: dict[str, Any] = {}
         self._load_from_file()
 
     # ---- 文件持久化 ----
@@ -43,6 +45,13 @@ class MemoryService:
                 with self._file_path.open(encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, dict):
+                    summary_text = data.pop("__summary__", None)
+                    if summary_text:
+                        try:
+                            import ast
+                            self._summary = ast.literal_eval(summary_text.get("text", "{}"))
+                        except Exception:
+                            self._summary = {}
                     self._local.update(data)
                 logger.info("Loaded %d memory items from %s", len(self._local), self._file_path)
         except Exception as e:
@@ -125,6 +134,7 @@ class MemoryService:
         text: str,
         tags: list[str] | None = None,
         source: str = "chat",
+        keep_history: bool = False,
     ) -> dict[str, Any]:
         tags = tags or []
         result: dict[str, Any] = {"status": "ok", "stores": []}
@@ -143,26 +153,35 @@ class MemoryService:
             except Exception as e:
                 logger.error("Graph save failed: %s", e)
 
-        # JSON 文件 + 内存：如果是 update 则覆盖同分类的老记录
-        is_update = source in ("llm_update", "update")
-        category = tags[0] if tags else ""
+        # 生成条目
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat(timespec="minutes")
+        entry = {"text": text, "tags": tags, "source": source, "created_at": now}
 
-        if is_update and category:
-            # 查找同分类已有记录并覆盖
-            updated = False
-            for k, v in list(self._local.items()):
-                if category in (v.get("tags") or []):
-                    self._local[k] = {"text": text, "tags": tags, "source": source}
-                    updated = True
-                    logger.info("Updated memory [%s]: %s", category, text[:60])
-                    break
-            if not updated:
-                key = f"{self.user_id}:{len(self._local)}"
-                self._local[key] = {"text": text, "tags": tags, "source": source}
-        else:
+        if keep_history:
+            # 时间敏感信息：始终追加，保留完整历史
             key = f"{self.user_id}:{len(self._local)}"
-            self._local[key] = {"text": text, "tags": tags, "source": source}
+            self._local[key] = entry
+        else:
+            # 全局静态信息：update 覆盖同分类，save 追加
+            is_update = source in ("llm_update", "update")
+            category = tags[0] if tags else ""
+            if is_update and category:
+                updated = False
+                for k, v in list(self._local.items()):
+                    if category in (v.get("tags") or []):
+                        self._local[k] = entry
+                        updated = True
+                        logger.info("Updated memory [%s]: %s", category, text[:60])
+                        break
+                if not updated:
+                    key = f"{self.user_id}:{len(self._local)}"
+                    self._local[key] = entry
+            else:
+                key = f"{self.user_id}:{len(self._local)}"
+                self._local[key] = entry
 
+        self._save_count += 1
         self._save_to_file()
         result["stores"].append("local")
         result["local_count"] = len(self._local)
@@ -229,6 +248,105 @@ class MemoryService:
                 hits.append({"id": k, "text": v["text"], "tags": v["tags"], "score": round(score, 2)})
         hits.sort(key=lambda x: x["score"], reverse=True)
         return hits[:top_k]
+
+
+    # ---- 总结归档 ----
+
+    def needs_summary(self) -> bool:
+        """每 5 次保存后触发一次总结。"""
+        return self._save_count > 0 and self._save_count % 5 == 0
+
+    def get_summary(self) -> dict[str, Any]:
+        return self._summary
+
+    def set_summary(self, summary: dict[str, Any]) -> None:
+        self._summary = summary
+        self._local["__summary__"] = {"text": str(summary), "tags": ["__summary__"]}
+        self._save_to_file()
+
+    # ---- 知识图谱导出 ----
+
+    def to_graph(self) -> dict[str, Any]:
+        """将记忆转换为知识图谱结构（节点 + 关系），供前端可视化。"""
+        nodes: list[dict[str, Any]] = []
+        edges: list[dict[str, Any]] = []
+
+        # 用户节点：优先用姓名，没有则用 user_id
+        user_label = self.user_id
+        for k, v in self._local.items():
+            if "姓名" in (v.get("tags") or []):
+                m2 = re.search(r"：(.*)", v.get("text", ""))
+                if m2:
+                    user_label = m2.group(1).strip()
+                    break
+        nodes.append({"id": "user", "label": user_label, "type": "User", "size": 28})
+
+        # 分类枢纽节点（来自总结归档）
+        category_icons = {
+            "profile": "📋", "preferences": "❤️", "emotions": "😊",
+            "work": "💼", "health": "🏥", "habits": "🔄", "other": "📌",
+        }
+        summary = self.get_summary()
+        summary_categories = set()
+        if summary:
+            for cat_key, cat_label in [("emotions", "情绪"), ("preferences", "偏好"),
+                                        ("work", "工作"), ("health", "健康"),
+                                        ("habits", "习惯"), ("other", "其他")]:
+                items = summary.get(cat_key, [])
+                if items:
+                    hub_id = f"hub_{cat_key}"
+                    icon = category_icons.get(cat_key, "📌")
+                    nodes.append({
+                        "id": hub_id, "label": f"{icon} {cat_label}",
+                        "type": "Category", "size": 22, "opacity": 0.9,
+                    })
+                    edges.append({
+                        "source": "user", "target": hub_id,
+                        "relation": f"has_{cat_key}", "time": "",
+                    })
+                    summary_categories.add(cat_key)
+
+        # 原始条目节点
+        seen_categories: set[str] = set()
+        cat_index: dict[str, int] = {}
+        for k, v in self._local.items():
+            text = v.get("text", "")
+            tags = v.get("tags", [])
+            created_at = v.get("created_at", "")
+            cat = tags[0] if tags else "其他"
+
+            m = re.match(r"[^：]+：(.*)", text)
+            content = m.group(1).strip() if m else text
+
+            node_id = f"{cat}_{len(nodes)}"
+            is_history = v.get("source", "").endswith("_update") and cat in seen_categories
+
+            nodes.append({
+                "id": node_id,
+                "label": content[:30],
+                "type": cat,
+                "time": created_at,
+                "size": 18 if not is_history else 14,
+                "opacity": 1.0 if not is_history else 0.6,
+            })
+
+            # 先连到分类枢纽，没有枢纽再连用户
+            target_hub = None
+            for ck, cl in [("emotions", "情绪"), ("preferences", "偏好"),
+                           ("work", "工作"), ("health", "健康"),
+                           ("habits", "习惯")]:
+                if cat == cl and ck in summary_categories:
+                    target_hub = f"hub_{ck}"
+                    break
+            edges.append({
+                "source": target_hub or "user",
+                "target": node_id,
+                "relation": f"has_{cat}",
+                "time": created_at,
+            })
+            seen_categories.add(cat)
+
+        return {"nodes": nodes, "edges": edges}
 
 
 # 模块级缓存

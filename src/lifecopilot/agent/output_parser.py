@@ -54,6 +54,10 @@ class MemoryItem(BaseModel):
         default="save",
         description="save=新增, update=更新已有信息（如情绪从难过→开心）",
     )
+    keep_history: bool = Field(
+        default=False,
+        description="true=随时间变化的信息（情绪/健康/工作等），每次保存带时间戳，不覆盖旧记录；false=全局静态信息（姓名/偏好等），只保留最新值",
+    )
 
 
 class AgentOutput(BaseModel):
@@ -166,7 +170,7 @@ def format_output_template() -> str:
         "字段说明：\n"
         "- content: 你的回答（Markdown 格式）\n"
         "- reply_type: answer（正常回答）/ error（错误）/ tool_result（工具结果）/ follow_up（反问）\n"
-        "- follow_up: 可选，2～3 个建议追问\n"
+        "- follow_up: 从用户视角写的追问，如「给我推荐开心的歌」而非「要不要推荐歌」\n"
         "- importance: 用户输入的重要性（1-5），1=闲聊 2=日常 3=一般 4=重要 5=紧急\n"
         '- tool_request: 如需工具则填写，无需工具填 null\n'
         "- memory: **重要 — 用户有值得记住的信息时填写**，无需保存时 null\n"
