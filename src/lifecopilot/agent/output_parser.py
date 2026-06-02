@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 logger = logging.getLogger(__name__)
 
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
-_JSON_OBJECT_RE = re.compile(r"\{[^{}]*\}")
+_JSON_OBJECT_RE = re.compile(r"\{[^{}]*\}")  # 匹配不嵌套的 {}（单独用于旧逻辑）
 
 
 class ToolRequest(BaseModel):
@@ -42,6 +42,10 @@ class ToolRequest(BaseModel):
 
 class MemoryItem(BaseModel):
     """一条需要保存或更新的用户记忆。"""
+    key: str = Field(
+        default="",
+        description="不重复的标识 key，用于精准更新。例如姓名分类下可用'user_name'和'assistant_name'区分",
+    )
     category: str = Field(
         ...,
         description="信息类别：姓名/年龄/性别/联系方式/地址/生日/偏好/情绪/工作/习惯/健康/禁忌/其他",
@@ -138,13 +142,21 @@ def parse_output(raw: str) -> AgentOutput:
         except Exception as e:
             logger.debug("Direct JSON parse failed: %s", e)
 
-    # 3. 尝试提取第一个 JSON 对象
-    obj_match = _JSON_OBJECT_RE.search(text)
-    if obj_match:
-        try:
-            return _json_to_output(obj_match.group(0))
-        except Exception as e:
-            logger.debug("Inline JSON parse failed: %s", e)
+    # 3. 尝试提取第一个最外层 JSON 对象（支持嵌套 {}）
+    brace_start = text.find("{")
+    if brace_start >= 0:
+        depth = 0
+        for i in range(brace_start, len(text)):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        return _json_to_output(text[brace_start:i+1])
+                    except Exception as e:
+                        logger.debug("Nested JSON parse failed: %s", e)
+                    break
 
     # 4. 纯文本 fallback
     return AgentOutput(content=text, reply_type="answer")

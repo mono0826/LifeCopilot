@@ -31,7 +31,8 @@ class MemoryService:
         self._local: dict[str, Any] = {}  # 内存缓存（始终可用）
         self._vector_init_done = False
         self._graph_init_done = False
-        self._file_path = MEMORY_DIR / f"{user_id}.json"
+        self._global_path = MEMORY_DIR / f"{user_id}_global.json"
+        self._temporal_path = MEMORY_DIR / f"{user_id}_temporal.json"
         self._save_count = 0
         self._summary: dict[str, Any] = {}
         self._load_from_file()
@@ -39,34 +40,57 @@ class MemoryService:
     # ---- 文件持久化 ----
 
     def _load_from_file(self) -> None:
-        """启动时从 JSON 文件加载记忆。"""
+        """启动时只加载全局信息文件；时间敏感信息延迟到首次搜索时加载。"""
         try:
-            if self._file_path.exists():
-                with self._file_path.open(encoding="utf-8") as f:
+            if self._global_path.exists():
+                with self._global_path.open(encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, dict):
-                    summary_text = data.pop("__summary__", None)
-                    if summary_text:
-                        try:
-                            import ast
-                            self._summary = ast.literal_eval(summary_text.get("text", "{}"))
-                        except Exception:
-                            self._summary = {}
                     self._local.update(data)
-                logger.info("Loaded %d memory items from %s", len(self._local), self._file_path)
+                logger.info("Loaded global memory from %s", self._global_path)
         except Exception as e:
-            logger.warning("Failed to load memory file: %s", e)
+            logger.warning("Failed to load global memory file: %s", e)
+        # 时间敏感文件按需加载
+        self._temporal_loaded = False
+
+    def _ensure_temporal_loaded(self) -> None:
+        """懒加载时间敏感信息。"""
+        if self._temporal_loaded:
+            return
+        self._temporal_loaded = True
+        try:
+            if self._temporal_path.exists():
+                with self._temporal_path.open(encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    self._local.update(data)
+                logger.info("Loaded temporal memory from %s", self._temporal_path)
+        except Exception as e:
+            logger.warning("Failed to load temporal memory file: %s", e)
 
     def _save_to_file(self) -> None:
-        """每次写入后同步到 JSON 文件。"""
+        """按 keep_history 分别写入两个文件。"""
         try:
             MEMORY_DIR.mkdir(parents=True, exist_ok=True)
-            tmp = self._file_path.with_suffix(".tmp")
+            global_data = {}
+            temporal_data = {}
+            for k, v in self._local.items():
+                if v.get("_keep_history"):
+                    temporal_data[k] = v
+                else:
+                    global_data[k] = v
+            # 写全局文件
+            tmp = self._global_path.with_suffix(".tmp")
             with tmp.open("w", encoding="utf-8") as f:
-                json.dump(self._local, f, ensure_ascii=False, indent=2)
-            tmp.replace(self._file_path)
+                json.dump(global_data, f, ensure_ascii=False, indent=2)
+            tmp.replace(self._global_path)
+            # 写时间敏感文件
+            tmp = self._temporal_path.with_suffix(".tmp")
+            with tmp.open("w", encoding="utf-8") as f:
+                json.dump(temporal_data, f, ensure_ascii=False, indent=2)
+            tmp.replace(self._temporal_path)
         except Exception as e:
-            logger.warning("Failed to save memory file: %s", e)
+            logger.warning("Failed to save memory files: %s", e)
 
     # ---- 延迟初始化 ----
 
@@ -135,6 +159,7 @@ class MemoryService:
         tags: list[str] | None = None,
         source: str = "chat",
         keep_history: bool = False,
+        key: str = "",
     ) -> dict[str, Any]:
         tags = tags or []
         result: dict[str, Any] = {"status": "ok", "stores": []}
@@ -156,30 +181,45 @@ class MemoryService:
         # 生成条目
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc).isoformat(timespec="minutes")
-        entry = {"text": text, "tags": tags, "source": source, "created_at": now}
+        entry = {"text": text, "tags": tags, "source": source, "created_at": now, "_keep_history": keep_history}
+
+        is_update = source in ("llm_update", "update")
+        category = tags[0] if tags else ""
+
+        # 查找要更新的目标：优先按 key 匹配，其次按分类匹配
+        target_key = None
+        if is_update and (category or key):
+            if key:
+                # 按 key 精准匹配
+                for k in list(self._local.keys()):
+                    if self._local[k].get("_key") == key:
+                        target_key = k
+                        break
+            if not target_key and category:
+                # 按分类匹配最后一条
+                for k in list(self._local.keys()):
+                    if category in (self._local[k].get("tags") or []):
+                        target_key = k
+
+        new_key = f"{self.user_id}:{len(self._local)}"
+        local_key = target_key if target_key else new_key
+        entry["_key"] = key or ""
+        self._local[local_key] = entry
+
+        if target_key:
+            logger.info("Updated memory [%s]: %s", category, text[:60])
+        else:
+            logger.info("Saved memory [%s]: %s", category, text[:60])
 
         if keep_history:
-            # 时间敏感信息：始终追加，保留完整历史
-            key = f"{self.user_id}:{len(self._local)}"
-            self._local[key] = entry
-        else:
-            # 全局静态信息：update 覆盖同分类，save 追加
-            is_update = source in ("llm_update", "update")
-            category = tags[0] if tags else ""
-            if is_update and category:
-                updated = False
-                for k, v in list(self._local.items()):
-                    if category in (v.get("tags") or []):
-                        self._local[k] = entry
-                        updated = True
-                        logger.info("Updated memory [%s]: %s", category, text[:60])
-                        break
-                if not updated:
-                    key = f"{self.user_id}:{len(self._local)}"
-                    self._local[key] = entry
-            else:
-                key = f"{self.user_id}:{len(self._local)}"
-                self._local[key] = entry
+            # keep_history 的 save 不覆盖已有记录
+            pass  # 上面已处理
+
+        self._save_count += 1
+        self._save_to_file()
+        result["stores"].append("local")
+        result["local_count"] = len(self._local)
+        return result
 
         self._save_count += 1
         self._save_to_file()
@@ -194,6 +234,7 @@ class MemoryService:
     # ---- 检索 ----
 
     def recall(self, query: str, top_k: int = 5) -> dict[str, Any]:
+        self._ensure_temporal_loaded()
         result: dict[str, Any] = {
             "user_id": self.user_id,
             "query": query,
@@ -228,7 +269,8 @@ class MemoryService:
         return result
 
     def _all_local(self) -> dict[str, Any]:
-        """返回所有本地记忆。"""
+        """返回所有本地记忆（含时间敏感）。"""
+        self._ensure_temporal_loaded()
         return {k: {"id": k, "text": v["text"], "tags": v["tags"]} for k, v in self._local.items()}
 
     def _search_local(self, query: str, top_k: int) -> list[dict[str, Any]]:
@@ -238,17 +280,33 @@ class MemoryService:
         keywords = [w.strip() for w in re.split(r"[\s,，、]+", query.lower()) if len(w.strip()) > 1]
         for k, v in self._local.items():
             text_lower = v["text"].lower()
+            entry_key = v.get("_key", "").lower()
             score = 0.0
             for kw in keywords:
-                if kw in text_lower:
+                if kw in text_lower or kw in entry_key:
                     score += 1.0
                 elif any(char in text_lower for char in kw):
                     score += 0.3
             if score > 0:
-                hits.append({"id": k, "text": v["text"], "tags": v["tags"], "score": round(score, 2)})
+                entry_key = v.get("_key", "")
+                hits.append({"id": k, "text": v["text"], "tags": v["tags"], "key": entry_key, "score": round(score, 2)})
         hits.sort(key=lambda x: x["score"], reverse=True)
         return hits[:top_k]
 
+
+    # ---- 全局信息（与会话无关的静态信息） ----
+
+    def get_global(self) -> dict[str, str]:
+        """返回全局静态信息（keep_history=false 的条目），按分类名→内容。"""
+        result: dict[str, str] = {}
+        for v in self._local.values():
+            if v.get("_keep_history") or v.get("_key", "").endswith("_mood"):
+                continue  # 跳过时间敏感的
+            text = v.get("text", "")
+            m = re.match(r"([^：]+)：(.*)", text)
+            if m:
+                result[m.group(1).strip()] = m.group(2).strip()
+        return result
 
     # ---- 总结归档 ----
 

@@ -151,9 +151,14 @@ class LifeCopilotAgent:
         tool = self._tool_map.get(tool_name)
         if not tool:
             return json.dumps({"kind": "error", "hint": f"未知工具: {tool_name}"}, ensure_ascii=False)
-        # LLM 可能不传参数，补默认值
-        if not args and tool_name == "memory_recall":
-            args = {"query": "个人信息 姓名 偏好 用户信息"}
+        # LLM 可能传错参数名或空参数
+        if tool_name == "memory_recall":
+            if not args:
+                args = {"query": "个人信息 姓名 偏好 用户信息"}
+            elif "query" not in args:
+                # 兼容 LLM 传了 key/name 等字段名
+                val = args.get("key") or args.get("name") or args.get("tool") or ""
+                args = {"query": val or "个人信息"}
         try:
             result = tool.invoke(args)
             return str(result)
@@ -309,26 +314,22 @@ class LifeCopilotAgent:
     # ==================== 终端打印 & 自动保存 ====================
 
     def _load_memory_context(self) -> str:
-        """加载用户记忆作为 LLM 上下文，让 LLM 知道已有信息并判断是否需要更新。"""
-        import re
+        """加载全局静态信息作为 LLM 上下文，让 LLM 知道已有的固定信息。"""
         try:
             svc = get_memory_service(self.user_id)
-            items = []
-            for v in (svc._all_local() or {}).values():
-                m = re.match(r"([^：]+)：(.*)", v.get("text", ""))
-                if m:
-                    items.append(f"- {m.group(1).strip()}：{m.group(2).strip()}")
-            if items:
+            info = svc.get_global()
+            if info:
+                items = [f"- {k}：{v}" for k, v in info.items()]
                 return (
-                    "\n【已知用户信息】\n" + "\n".join(items) +
-                    "\n如以上信息有变化（情绪转变、偏好改变、状态更新等），请在 memory 中填写 action: update。"
+                    "\n【我知道的关于你的信息】\n" + "\n".join(items) +
+                    "\n如以上信息有变化，请在 memory 中填写 action: update。"
                 )
         except Exception:
             pass
         return ""
 
     def _auto_save_memory(self, message: str, parsed: AgentOutput) -> None:
-        """处理 LLM 声明的记忆保存/更新（LLM 已知已有信息，由它决定 save/update/keep_history）。"""
+        """处理 LLM 声明的记忆保存/更新，LLM 全权决定存什么。"""
         if not parsed.memory:
             return
         svc = get_memory_service(self.user_id)
@@ -337,7 +338,7 @@ class LifeCopilotAgent:
                 action = "update" if item.action == "update" else "save"
                 tags = [item.category, "个人信息"]
                 text = f"{item.category}：{item.content}"
-                svc.save_memory(text, tags=tags, source=f"llm_{action}", keep_history=item.keep_history)
+                svc.save_memory(text, tags=tags, source=f"llm_{action}", keep_history=item.keep_history, key=item.key)
                 act_label = "更新" if action == "update" else "保存"
                 history_label = " 历史" if item.keep_history else ""
                 print(f"  [记忆{history_label} {act_label}] {item.category}: {item.content[:60]}")

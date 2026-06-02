@@ -25,8 +25,10 @@ def make_memory_recall_tool(user_id: str = "default") -> BaseTool:
             for i, h in enumerate(hits[:5], 1):
                 text = h.get("text", "")
                 tags = h.get("tags", [])
+                key = h.get("key", "")
                 tag_str = f" [{', '.join(tags)}]" if tags else ""
-                lines.append(f"{i}. {text[:300]}{tag_str}")
+                key_str = f" (标识:{key})" if key else ""
+                lines.append(f"{i}. {text[:300]}{tag_str}{key_str}")
             return json.dumps({"kind": "success", "hits": lines}, ensure_ascii=False)
         else:
             return json.dumps(
