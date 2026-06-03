@@ -358,16 +358,22 @@ class LifeCopilotAgent:
             self._summarize_memory(svc)
 
     def _summarize_memory(self, svc) -> None:
-        """用 LLM 对已保存的用户信息进行归类总结。"""
-        try:
-            items = []
-            for v in (svc._all_local() or {}).values():
-                text = v.get("text", "")
-                if text and not text.startswith("__"):
-                    items.append(f"- {text}")
-            if len(items) < 3:
-                return
+        return # 先关闭总结功能，后续优化后再打开
+        """后台异步总结归档，不阻塞主流程。"""
+        import threading
+        items = []
+        for v in (svc._all_local() or {}).values():
+            text = v.get("text", "")
+            if text and not text.startswith("__"):
+                items.append(f"- {text}")
+        if len(items) < 3:
+            return
+        t = threading.Thread(target=self._do_summarize, args=(items, svc), daemon=True)
+        t.start()
 
+    def _do_summarize(self, items: list[str], svc) -> None:
+        """在线程中执行 LLM 总结。"""
+        try:
             prompt = (
                 "以下是保存的用户信息列表，请按类别总结归档，输出 JSON：\n"
                 + "\n".join(items) +

@@ -35,7 +35,18 @@ class MemoryService:
         self._temporal_path = MEMORY_DIR / f"{user_id}_temporal.json"
         self._save_count = 0
         self._summary: dict[str, Any] = {}
+        self._summary_path = MEMORY_DIR / f"{user_id}_summary.json"
+        self._load_summary()
         self._load_from_file()
+
+    def _load_summary(self) -> None:
+        """从独立文件加载总结归档。"""
+        try:
+            if self._summary_path.exists() and self._summary_path.stat().st_size > 0:
+                with self._summary_path.open(encoding="utf-8") as f:
+                    self._summary = json.load(f)
+        except Exception as e:
+            logger.warning("Failed to load summary file: %s", e)
 
     # ---- 文件持久化 ----
 
@@ -79,15 +90,17 @@ class MemoryService:
                     temporal_data[k] = v
                 else:
                     global_data[k] = v
-            # 写全局文件
+            # 写全局文件（按 key 排序）
+            sorted_global = dict(sorted(global_data.items(), key=lambda x: x[0]))
             tmp = self._global_path.with_suffix(".tmp")
             with tmp.open("w", encoding="utf-8") as f:
-                json.dump(global_data, f, ensure_ascii=False, indent=2)
+                json.dump(sorted_global, f, ensure_ascii=False, indent=2)
             tmp.replace(self._global_path)
-            # 写时间敏感文件
+            # 写时间敏感文件（按 created_at 排序）
+            sorted_temporal = dict(sorted(temporal_data.items(), key=lambda x: x[1].get("created_at", "")))
             tmp = self._temporal_path.with_suffix(".tmp")
             with tmp.open("w", encoding="utf-8") as f:
-                json.dump(temporal_data, f, ensure_ascii=False, indent=2)
+                json.dump(sorted_temporal, f, ensure_ascii=False, indent=2)
             tmp.replace(self._temporal_path)
         except Exception as e:
             logger.warning("Failed to save memory files: %s", e)
@@ -164,6 +177,7 @@ class MemoryService:
         tags = tags or []
         result: dict[str, Any] = {"status": "ok", "stores": []}
 
+       
         if self.vector_ready:
             try:
                 self._vector.upsert(text, tags=tags, source=source)
@@ -183,28 +197,36 @@ class MemoryService:
         now = datetime.now(timezone.utc).isoformat(timespec="minutes")
         entry = {"text": text, "tags": tags, "source": source, "created_at": now, "_keep_history": keep_history}
 
-        is_update = source in ("llm_update", "update")
+        print(f"entry = {entry}\n")  # --- IGNORE ---
+
         category = tags[0] if tags else ""
 
-        # 查找要更新的目标：优先按 key 匹配，其次按分类匹配
+        # 查找要更新的目标：按 key 匹配，未命中时按分类匹配（update 或 keep_history）
         target_key = None
-        if is_update and (category or key):
-            if key:
-                # 按 key 精准匹配
-                for k in list(self._local.keys()):
-                    if self._local[k].get("_key") == key:
-                        target_key = k
-                        break
-            if not target_key and category:
-                # 按分类匹配最后一条
-                for k in list(self._local.keys()):
-                    if category in (self._local[k].get("tags") or []):
+        if key:
+            for k in reversed(list(self._local.keys())):
+                if self._local[k].get("_key") == key and self._local[k].get("_keep_history") == True:
+                    target_key = k
+                    break
+        if not target_key and category:
+            for k in reversed(list(self._local.keys())):
+                if category in (self._local[k].get("tags") or []):
+                    if source in ("llm_update", "update") or self._local[k].get("_keep_history"):
                         target_key = k
 
-        new_key = f"{self.user_id}:{len(self._local)}"
+        # 新 key 沿用文件格式 {user_id}:{num}，取最大 num+1 避免冲突
+        max_num = -1
+        for k in self._local:
+            parts = k.rsplit(":", 1)
+            if len(parts) == 2 and parts[0] == self.user_id and parts[1].isdigit():
+                max_num = max(max_num, int(parts[1]))
+        new_key = f"{self.user_id}:{max_num + 1}"
         local_key = target_key if target_key else new_key
         entry["_key"] = key or ""
+        print(f"local = {self._local}\n")  # --- IGNORE ---
+
         self._local[local_key] = entry
+        print(f"local = {self._local}\n")  # --- IGNORE ---
 
         if target_key:
             logger.info("Updated memory [%s]: %s", category, text[:60])
@@ -221,11 +243,6 @@ class MemoryService:
         result["local_count"] = len(self._local)
         return result
 
-        self._save_count += 1
-        self._save_to_file()
-        result["stores"].append("local")
-        result["local_count"] = len(self._local)
-        return result
 
     def save_preference(self, key: str, value: str) -> dict[str, Any]:
         text = f"偏好: {key} = {value}"
@@ -323,8 +340,13 @@ class MemoryService:
 
     def set_summary(self, summary: dict[str, Any]) -> None:
         self._summary = summary
-        self._local["__summary__"] = {"text": str(summary), "tags": ["__summary__"]}
-        self._save_to_file()
+        import json
+        path = MEMORY_DIR / f"{self.user_id}_summary.json"
+        MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as f:
+            json.dump(summary, f, ensure_ascii=False, indent=2)
+        tmp.replace(path)
 
     # ---- 知识图谱导出 ----
 
