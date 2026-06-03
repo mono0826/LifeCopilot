@@ -498,13 +498,34 @@ header h1 {
 }
 
 #graph-container {
-  background: var(--bg);
+  background:
+    radial-gradient(circle at 50% 20%, rgba(59, 130, 246, 0.06), transparent 55%),
+    var(--bg);
   border: 1px solid var(--border);
   border-radius: 8px;
   margin: 12px 0;
   overflow: hidden;
-  min-height: 400px;
+  min-height: 420px;
   position: relative;
+}
+
+#graph-svg {
+  display: block;
+  height: 500px;
+  cursor: grab;
+}
+
+#graph-svg:active {
+  cursor: grabbing;
+}
+
+.graph-edge-path {
+  transition: opacity 0.15s, stroke-width 0.15s;
+}
+
+.graph-node-glow,
+.graph-node-pill {
+  transition: opacity 0.15s, stroke 0.15s;
 }
 
 .panel h3 { margin-bottom: 16px; }

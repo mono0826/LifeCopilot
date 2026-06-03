@@ -489,7 +489,8 @@ function closeSettings() {
 // ==================== 知识图谱 ====================
 
 const GRAPH_COLORS = {
-  User: "#3b82f6",
+  user: "#3b82f6", User: "#3b82f6",
+  hub: "#64748b", Category: "#64748b",
   Emotion: "#f59e0b", 情绪: "#f59e0b",
   Preference: "#10b981", 偏好: "#10b981",
   Name: "#8b5cf6", 姓名: "#8b5cf6",
@@ -504,8 +505,122 @@ const GRAPH_COLORS = {
   Other: "#6b7280",
 };
 
-function getGraphColor(type) {
+function getGraphColor(type, nodeId) {
+  if ((type === "hub" || (nodeId && nodeId.endsWith("_hub"))) && nodeId) {
+    const cat = nodeId.replace(/_hub$/, "");
+    return GRAPH_COLORS[cat] || GRAPH_COLORS.hub;
+  }
   return GRAPH_COLORS[type] || GRAPH_COLORS.Other;
+}
+
+function getNodeRadius(n, hubIds) {
+  if (n.id === "user") return n.size || 26;
+  if (hubIds.has(n.id) || n.type === "hub") return n.size || 20;
+  return n.size || 14;
+}
+
+function truncateLabel(text, max = 14) {
+  if (!text) return "";
+  return text.length > max ? text.slice(0, max) + "…" : text;
+}
+
+/** 分组树形布局：每个 user 直连分支占一列，hub 子节点只在列内展开 */
+function layoutGraphTree(nodes, edges, viewW) {
+  const hubIds = new Set(
+    nodes.filter((n) => n.id.endsWith("_hub") || n.type === "hub").map((n) => n.id),
+  );
+  const nodeMap = Object.fromEntries(nodes.map((n) => [n.id, n]));
+  const hubChildren = {};
+  const userBranches = [];
+
+  for (const e of edges) {
+    if (e.source === "user") {
+      userBranches.push({ id: e.target, relation: e.relation });
+    } else if (hubIds.has(e.target) && e.source !== "user") {
+      (hubChildren[e.target] ||= []).push(e.source);
+    }
+  }
+
+  const CHILD_GAP = 108;
+  const BRANCH_GAP = 48;
+  const branchWidths = userBranches.map(({ id }) => {
+    const kids = hubChildren[id] || [];
+    return Math.max(120, kids.length * CHILD_GAP);
+  });
+  const contentW = Math.max(
+    viewW,
+    branchWidths.reduce((s, bw) => s + bw, 0) + Math.max(0, userBranches.length - 1) * BRANCH_GAP + 80,
+  );
+
+  const user = nodeMap.user;
+  if (user) {
+    user.x = contentW / 2;
+    user.y = 72;
+  }
+
+  const L2_Y = 190;
+  const L3_Y = 320;
+  let x = (contentW - branchWidths.reduce((s, bw) => s + bw, 0) - Math.max(0, userBranches.length - 1) * BRANCH_GAP) / 2;
+
+  for (let i = 0; i < userBranches.length; i++) {
+    const { id } = userBranches[i];
+    const bw = branchWidths[i];
+    const cx = x + bw / 2;
+    const branch = nodeMap[id];
+    if (!branch) continue;
+
+    branch.x = cx;
+    branch.y = L2_Y;
+
+    const kids = hubChildren[id] || [];
+    if (kids.length) {
+      const span = Math.max(CHILD_GAP, (kids.length - 1) * CHILD_GAP);
+      const startX = cx - span / 2;
+      kids.forEach((kidId, ki) => {
+        const kn = nodeMap[kidId];
+        if (!kn) return;
+        kn.x = kids.length === 1 ? cx : startX + ki * (span / Math.max(kids.length - 1, 1));
+        kn.y = L3_Y;
+      });
+    }
+    x += bw + BRANCH_GAP;
+  }
+
+  const contentH = userBranches.some(({ id }) => (hubChildren[id] || []).length) ? 400 : 280;
+  return { contentW, contentH, hubIds };
+}
+
+function graphEdgePath(src, tgt) {
+  const dy = tgt.y - src.y;
+  const cpY = src.y + dy * 0.55;
+  return `M ${src.x} ${src.y} C ${src.x} ${cpY}, ${tgt.x} ${cpY}, ${tgt.x} ${tgt.y}`;
+}
+
+function graphEdgeMidpoint(src, tgt) {
+  const cpY = src.y + (tgt.y - src.y) * 0.55;
+  const p0 = src, p1 = { x: src.x, y: cpY }, p2 = { x: tgt.x, y: cpY }, p3 = tgt;
+  const t = 0.5, u = 1 - t;
+  return {
+    x: u ** 3 * p0.x + 3 * u ** 2 * t * p1.x + 3 * u * t ** 2 * p2.x + t ** 3 * p3.x,
+    y: u ** 3 * p0.y + 3 * u ** 2 * t * p1.y + 3 * u * t ** 2 * p2.y + t ** 3 * p3.y,
+  };
+}
+
+function getEdgeColor(e, src, tgt, hubIds) {
+  if (e.source === "user") {
+    return getGraphColor(hubIds.has(e.target) ? "hub" : tgt.type, e.target);
+  }
+  return getGraphColor(src.type, src.id);
+}
+
+function setEdgeHighlight(eg, active) {
+  const path = eg.querySelector(".graph-edge-path");
+  const lbl = eg.querySelector(".graph-edge-label");
+  if (path) {
+    path.setAttribute("opacity", active ? "0.95" : "0.35");
+    path.setAttribute("stroke-width", active ? "2.2" : "1.6");
+  }
+  if (lbl) lbl.setAttribute("opacity", active ? "1" : "0");
 }
 
 /* 图谱缩放状态 */
@@ -515,132 +630,149 @@ function renderGraph(data) {
   const svg = els.graphSvg;
   const rect = svg.parentElement.getBoundingClientRect();
   const w = rect.width || 600;
-  const h = 500;
-  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
   svg.innerHTML = "";
   _graphZoom = { scale: 1, tx: 0, ty: 0 };
 
   if (!data?.nodes?.length) {
-    svg.innerHTML = `<text x="${w/2}" y="${h/2}" text-anchor="middle" fill="#8b9cb3" font-size="14">暂无数据</text>`;
+    svg.setAttribute("viewBox", `0 0 ${w} 500`);
+    svg.innerHTML = `<text x="${w / 2}" y="250" text-anchor="middle" fill="#8b9cb3" font-size="14">暂无数据</text>`;
     return;
   }
 
-  // 按列布局：每列一个分支（枢纽+子节点 或 单叶子），列间不重叠
   const nodes = data.nodes.map((n) => ({ ...n, x: 0, y: 0 }));
-  const edges = data.edges || [];
+  const { contentW, contentH, hubIds } = layoutGraphTree(nodes, data.edges || [], w);
+  svg.setAttribute("viewBox", `0 0 ${contentW} ${contentH}`);
 
-  const hubIds = new Set(nodes.filter(n => n.id.endsWith("_hub") || n.type === "hub").map(n => n.id));
+  const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+  defs.innerHTML = `
+    <filter id="graph-glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>`;
+  svg.appendChild(defs);
 
-  // 构建列：每个枢纽一列，每个直连叶子一列
-  const hubs = nodes.filter(n => hubIds.has(n.id));
-  const leaves = nodes.filter(n => n.id !== "user" && !hubIds.has(n.id));
-  const totalCols = hubs.length + leaves.length;
-  const colW = Math.max(100, (w - 60) / Math.max(totalCols, 1));
-  const contentW = Math.max(w, totalCols * colW + 60);
-  svg.setAttribute("viewBox", `0 0 ${contentW} ${h}`);
-
-  const userNode = nodes.find(n => n.id === "user");
-  if (userNode) { userNode.x = contentW / 2; userNode.y = 50; }
-
-  let colIdx = 0;
-  // 枢纽列：枢纽在第 1 层，子节点在第 2 层
-  for (const hn of hubs) {
-    const cx = 30 + colIdx * colW + colW / 2;
-    hn.x = cx; hn.y = 150;
-    const kidEdges = edges.filter(e => e.target === hn.id && e.source !== "user");
-    kidEdges.forEach((ke, ki) => {
-      const kn = nodes.find(n => n.id === ke.source);
-      if (kn) { kn.x = cx + (ki - (kidEdges.length - 1) / 2) * 70; kn.y = 260; }
-    });
-    colIdx++;
-  }
-  // 叶子列：叶子在第 2 层
-  for (const ln of leaves) {
-    const cx = 30 + colIdx * colW + colW / 2;
-    ln.x = cx; ln.y = 260;
-    colIdx++;
-  }
-
-  // 用 <g> 包裹，支持 zoom/pan
   const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-
-  // 画边（每组用 <g> 包裹，存储 targetId）
   const edgeMap = {};
+
   for (const e of data.edges || []) {
-    const src = nodes.find(n => n.id === e.source);
-    const tgt = nodes.find(n => n.id === e.target);
+    const src = nodes.find((n) => n.id === e.source);
+    const tgt = nodes.find((n) => n.id === e.target);
     if (!src || !tgt) continue;
+
     const eg = document.createElementNS("http://www.w3.org/2000/svg", "g");
     eg.dataset.source = e.source;
     eg.dataset.target = e.target;
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    line.setAttribute("x1", src.x); line.setAttribute("y1", src.y);
-    line.setAttribute("x2", tgt.x); line.setAttribute("y2", tgt.y);
-    line.setAttribute("stroke", "#2d3a4f");
-    line.setAttribute("stroke-width", "1.5");
-    line.setAttribute("opacity", "0.65");
-    eg.appendChild(line);
-    const midX = (src.x + tgt.x) / 2;
-    const midY = (src.y + tgt.y) / 2 - 8;
-    const lbl = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    lbl.setAttribute("x", midX); lbl.setAttribute("y", midY);
-    lbl.setAttribute("text-anchor", "middle");
-    lbl.setAttribute("fill", "#6b7280");
-    lbl.setAttribute("font-size", "10");
-    lbl.setAttribute("opacity", "0.65");
-    lbl.textContent = e.relation;
-    eg.appendChild(lbl);
+    eg.dataset.relation = e.relation || "";
+
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", graphEdgePath(src, tgt));
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", getEdgeColor(e, src, tgt, hubIds));
+    path.setAttribute("stroke-width", "1.6");
+    path.setAttribute("opacity", "0.35");
+    path.setAttribute("class", "graph-edge-path");
+    eg.appendChild(path);
+
+    const hideLabel = e.relation === "属于";
+    if (!hideLabel && e.relation) {
+      const mid = graphEdgeMidpoint(src, tgt);
+      const lbl = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      lbl.setAttribute("x", mid.x);
+      lbl.setAttribute("y", mid.y - 6);
+      lbl.setAttribute("text-anchor", "middle");
+      lbl.setAttribute("fill", "#cbd5e1");
+      lbl.setAttribute("font-size", "10");
+      lbl.setAttribute("opacity", "0");
+      lbl.setAttribute("class", "graph-edge-label");
+      lbl.textContent = e.relation;
+      eg.appendChild(lbl);
+    }
+
     g.appendChild(eg);
-    // 按 targetId 索引边
-    if (!edgeMap[e.target]) edgeMap[e.target] = [];
-    edgeMap[e.target].push(eg);
-    if (!edgeMap[e.source]) edgeMap[e.source] = [];
-    edgeMap[e.source].push(eg);
+    (edgeMap[e.target] ||= []).push(eg);
+    (edgeMap[e.source] ||= []).push(eg);
   }
 
-  // 画节点（每组用 <g> 包裹）
   for (const n of nodes) {
-    const r = n.size || 18;
+    const r = getNodeRadius(n, hubIds);
+    const color = getGraphColor(n.type, n.id);
+    const isUser = n.id === "user";
+    const isHub = hubIds.has(n.id) || n.type === "hub";
+
     const ng = document.createElementNS("http://www.w3.org/2000/svg", "g");
     ng.dataset.nodeId = n.id;
+    ng.style.cursor = "pointer";
+
+    const glow = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    glow.setAttribute("cx", n.x);
+    glow.setAttribute("cy", n.y);
+    glow.setAttribute("r", r + 6);
+    glow.setAttribute("fill", color);
+    glow.setAttribute("opacity", "0");
+    glow.setAttribute("class", "graph-node-glow");
+    ng.appendChild(glow);
+
+    const ring = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    ring.setAttribute("cx", n.x);
+    ring.setAttribute("cy", n.y);
+    ring.setAttribute("r", r + 3);
+    ring.setAttribute("fill", "none");
+    ring.setAttribute("stroke", color);
+    ring.setAttribute("stroke-width", isUser ? 2.5 : isHub ? 2 : 1.5);
+    ring.setAttribute("opacity", isUser ? 0.55 : isHub ? 0.45 : 0.25);
+    ng.appendChild(ring);
+
     const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    circle.setAttribute("cx", n.x); circle.setAttribute("cy", n.y);
+    circle.setAttribute("cx", n.x);
+    circle.setAttribute("cy", n.y);
     circle.setAttribute("r", r);
-    circle.setAttribute("fill", getGraphColor(n.type));
-    circle.setAttribute("opacity", "0.85");
+    circle.setAttribute("fill", color);
+    circle.setAttribute("opacity", n.opacity ?? (isHub ? 0.75 : 0.9));
     ng.appendChild(circle);
+
     const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
     title.textContent = `${n.type}: ${n.label}${n.time ? `\n${n.time}` : ""}`;
     circle.appendChild(title);
+
+    const label = truncateLabel(n.label, isHub ? 10 : 14);
+    const labelW = Math.max(label.length * 7 + 16, 40);
+    const labelY = n.y + r + 18;
+
+    const pill = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    pill.setAttribute("x", n.x - labelW / 2);
+    pill.setAttribute("y", labelY - 12);
+    pill.setAttribute("width", labelW);
+    pill.setAttribute("height", 20);
+    pill.setAttribute("rx", 6);
+    pill.setAttribute("fill", "#1a2332");
+    pill.setAttribute("stroke", "#2d3a4f");
+    pill.setAttribute("opacity", "0.85");
+    pill.setAttribute("class", "graph-node-pill");
+    ng.appendChild(pill);
+
     const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    text.setAttribute("x", n.x); text.setAttribute("y", n.y + r + 14);
+    text.setAttribute("x", n.x);
+    text.setAttribute("y", labelY + 2);
     text.setAttribute("text-anchor", "middle");
     text.setAttribute("fill", "#e7ecf3");
-    text.setAttribute("font-size", "11");
-    text.setAttribute("opacity", "0.65");
-    text.textContent = n.label.length > 12 ? n.label.slice(0, 12) + "…" : n.label;
+    text.setAttribute("font-size", isUser ? "12" : "11");
+    text.setAttribute("font-weight", isUser || isHub ? "600" : "400");
+    text.textContent = label;
     ng.appendChild(text);
-    // 悬浮高亮：节点 + 关联边
+
     ng.addEventListener("mouseenter", () => {
-      circle.setAttribute("opacity", "1");
-      text.setAttribute("opacity", "1");
-      text.setAttribute("font-weight", "bold");
-      (edgeMap[n.id] || []).forEach(eg => {
-        eg.querySelector("line").setAttribute("opacity", "0.9");
-        const lbl = eg.querySelector("text");
-        if (lbl) lbl.setAttribute("opacity", "1");
-      });
+      glow.setAttribute("opacity", "0.22");
+      ring.setAttribute("opacity", "0.9");
+      pill.setAttribute("stroke", color);
+      (edgeMap[n.id] || []).forEach((eg) => setEdgeHighlight(eg, true));
     });
     ng.addEventListener("mouseleave", () => {
-      circle.setAttribute("opacity", "0.85");
-      text.setAttribute("opacity", "0.65");
-      text.setAttribute("font-weight", "normal");
-      (edgeMap[n.id] || []).forEach(eg => {
-        eg.querySelector("line").setAttribute("opacity", "0.65");
-        const lbl = eg.querySelector("text");
-        if (lbl) lbl.setAttribute("opacity", "0.65");
-      });
+      glow.setAttribute("opacity", "0");
+      ring.setAttribute("opacity", isUser ? "0.55" : isHub ? "0.45" : "0.25");
+      pill.setAttribute("stroke", "#2d3a4f");
+      (edgeMap[n.id] || []).forEach((eg) => setEdgeHighlight(eg, false));
     });
+
     g.appendChild(ng);
   }
 
